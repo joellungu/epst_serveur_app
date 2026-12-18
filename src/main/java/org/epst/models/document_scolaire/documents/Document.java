@@ -39,6 +39,9 @@ public class Document extends PanacheEntity {
     public String raison;
     public int valider;
     public String reference;
+    public String validerPar;
+    public String validerParMatricule;
+    public String dateValidation;
 
     public String getReference() {
         return reference;
@@ -238,5 +241,29 @@ public class Document extends PanacheEntity {
 
     public void setValider(int valider) {
         this.valider = valider;
+    }
+
+    public String getValiderPar() {
+        return validerPar;
+    }
+
+    public void setValiderPar(String validerPar) {
+        this.validerPar = validerPar;
+    }
+
+    public String getValiderParMatricule() {
+        return validerParMatricule;
+    }
+
+    public void setValiderParMatricule(String validerParMatricule) {
+        this.validerParMatricule = validerParMatricule;
+    }
+
+    public String getDateValidation() {
+        return dateValidation;
+    }
+
+    public void setDateValidation(String dateValidation) {
+        this.dateValidation = dateValidation;
     }
 }
