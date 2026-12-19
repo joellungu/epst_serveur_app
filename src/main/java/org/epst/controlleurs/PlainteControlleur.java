@@ -1,9 +1,14 @@
 package org.epst.controlleurs;
 
 
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedList;
 import java.util.List;
+import java.util.Map;
 import java.util.stream.Collectors;
 
 import com.mailjet.client.ClientOptions;
@@ -15,8 +20,10 @@ import com.mailjet.client.errors.MailjetSocketTimeoutException;
 import com.mailjet.client.resource.Emailv31;
 import org.epst.beans.NoteTraitementBean;
 import org.epst.beans.Plainte;
+import org.epst.beans.PlainteAction;
 import org.epst.models.ModelNoteTraitement;
 import org.epst.models.ModelPlainte;
+import org.epst.models.Note_traitement;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.json.JSONArray;
@@ -38,7 +45,53 @@ import jakarta.ws.rs.core.Response;
 public class PlainteControlleur {
     
     private static final ObjectMapper mapper = new ObjectMapper();
+    private static final DateTimeFormatter DATE_ACTION =
+            DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
     //ModelPlainte modelPlainte = new ModelPlainte();
+
+    private static String txt(Object value) {
+        return value == null ? "" : value.toString().trim();
+    }
+
+    private static int nb(Object value, int fallback) {
+        if (value instanceof Number) return ((Number) value).intValue();
+        if (value == null) return fallback;
+        try {
+            return Integer.parseInt(value.toString().trim());
+        } catch (Exception e) {
+            return fallback;
+        }
+    }
+
+    private static String actionDepuisStatut(int statut) {
+        switch (statut) {
+            case 1:
+                return "envoyer_admin";
+            case 2:
+                return "traitement";
+            case 3:
+                return "classement";
+            default:
+                return "mise_a_jour";
+        }
+    }
+
+    private static void journaliser(Plainte plainte, String action, int statutAvant,
+                                    String auteur, String matricule, int role, String note) {
+        PlainteAction journal = new PlainteAction();
+        journal.plainteId = plainte.id;
+        journal.reference = txt(plainte.reference);
+        journal.thematique = txt(plainte.id_tiquet);
+        journal.action = action;
+        journal.statutAvant = statutAvant;
+        journal.statutApres = plainte.id_statut;
+        journal.auteur = txt(auteur).isEmpty() ? "Administration" : txt(auteur);
+        journal.auteurMatricule = txt(matricule);
+        journal.roleAuteur = role;
+        journal.date = LocalDateTime.now().format(DATE_ACTION);
+        journal.note = txt(note);
+        journal.persist();
+    }
     
     @Path("/{id}")
     @GET()
@@ -106,7 +159,24 @@ public class PlainteControlleur {
     @Produces(MediaType.APPLICATION_JSON)
     @Transactional
     public Response savetPlainte(Plainte plainte) {
+        boolean estVbg = "1".equals(txt(plainte.id_tiquet));
+        if (estVbg) {
+            // Les plaintes VBG sont transmises directement par e-mail au point focal
+            // et ne doivent pas etre manipulees par les agents de premier ordre.
+            plainte.id_statut = 1;
+        }
         plainte.persist();
+        journaliser(
+                plainte,
+                estVbg ? "transmission_vbg" : "creation",
+                0,
+                estVbg ? "Systeme (e-mail direct VBG)" : txt(plainte.envoyeur),
+                "",
+                99,
+                estVbg
+                        ? "Transmission directe par e-mail - hors circuit des agents de premier ordre"
+                        : ""
+        );
 
         System.out.println("votre element: "+
                 plainte.getTelephone()+":\n__:"+
@@ -122,6 +192,78 @@ public class PlainteControlleur {
         return Response.status(Response.Status.CREATED).entity(json).build();
     }
 
+    @Path("/actions")
+    @GET
+    @Produces(MediaType.APPLICATION_JSON)
+    public List<PlainteAction> getActions() {
+        List<PlainteAction> actions = new ArrayList<>(PlainteAction.listAll());
+        actions.sort(Comparator.comparingLong(
+                a -> a.id == null ? 0L : a.id));
+        return actions;
+    }
+
+    @Path("/actions/{reference}")
+    @GET
+    @Produces(MediaType.APPLICATION_JSON)
+    public List<PlainteAction> getActionsByReference(@PathParam("reference") String reference) {
+        List<PlainteAction> actions = new ArrayList<>(
+                PlainteAction.list("reference", reference));
+        actions.sort(Comparator.comparingLong(
+                a -> a.id == null ? 0L : a.id));
+        return actions;
+    }
+
+    @Path("/action")
+    @POST
+    @Consumes(MediaType.APPLICATION_JSON)
+    @Produces(MediaType.APPLICATION_JSON)
+    @Transactional
+    public Response enregistrerAction(Map<String, Object> payload) {
+        Long id = null;
+        Object idBrut = payload.get("id") != null ? payload.get("id") : payload.get("plainteId");
+        if (idBrut != null) {
+            try {
+                id = Long.parseLong(idBrut.toString().trim());
+            } catch (Exception ignored) {
+                id = null;
+            }
+        }
+        if (id == null) {
+            return Response.status(Response.Status.BAD_REQUEST)
+                    .entity(Map.of("error", "Identifiant de plainte manquant"))
+                    .build();
+        }
+        Plainte plainte = Plainte.findById(id);
+        if (plainte == null) {
+            return Response.status(Response.Status.NOT_FOUND)
+                    .entity(Map.of("error", "Plainte introuvable"))
+                    .build();
+        }
+        int statutAvant = plainte.id_statut;
+        int statut = nb(payload.get("statut"), statutAvant);
+        plainte.id_statut = statut;
+        String action = txt(payload.get("action"));
+        if (action.isEmpty()) {
+            action = actionDepuisStatut(statut);
+        }
+        String auteur = txt(payload.get("auteur"));
+        String matricule = txt(payload.get("matricule"));
+        int role = nb(payload.get("role"), 0);
+        String note = txt(payload.get("note"));
+        journaliser(plainte, action, statutAvant, auteur, matricule, role, note);
+        if (!note.isEmpty()) {
+            Note_traitement nt = new Note_traitement();
+            nt.nom_admin = auteur;
+            nt.reference = plainte.reference;
+            nt.note = note;
+            nt.persist();
+        }
+        ObjectNode json = mapper.createObjectNode();
+        json.put("status", "ok");
+        json.put("statut", statut);
+        return Response.status(Response.Status.CREATED).entity(json).build();
+    }
+
     @PUT()
     @Produces(MediaType.APPLICATION_JSON)
     @Transactional
@@ -130,6 +272,7 @@ public class PlainteControlleur {
         if(plainte1 == null){
             return Response.serverError().build();
         }
+        int statutAvant = plainte1.id_statut;
         /*
         String envoyeur,
         String telephone,
@@ -165,6 +308,12 @@ public class PlainteControlleur {
         plainte1.province_education = plainte.province_education;
         plainte1.latitude = plainte.latitude;
         plainte1.longitude = plainte.longitude;
+        //
+        if (statutAvant != plainte1.id_statut) {
+            // Kept for compatibility when the old PUT endpoint is used.
+            journaliser(plainte1, actionDepuisStatut(plainte1.id_statut), statutAvant,
+                    "Administration", "", 0, "Mise a jour via API");
+        }
         //
         ObjectNode json = mapper.createObjectNode();
         //

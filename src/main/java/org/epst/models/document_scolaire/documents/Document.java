@@ -3,6 +3,7 @@ package org.epst.models.document_scolaire.documents;
 import com.fasterxml.jackson.annotation.JsonFormat;
 import io.quarkus.hibernate.orm.panache.PanacheEntity;
 
+import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Lob;
 import java.time.LocalDate;
@@ -42,6 +43,9 @@ public class Document extends PanacheEntity {
     public String validerPar;
     public String validerParMatricule;
     public String dateValidation;
+    @Column(unique = true)
+    public String publicToken;
+    public String numeroDocument;
 
     public String getReference() {
         return reference;
@@ -265,5 +269,21 @@ public class Document extends PanacheEntity {
 
     public void setDateValidation(String dateValidation) {
         this.dateValidation = dateValidation;
+    }
+
+    public String getPublicToken() {
+        return publicToken;
+    }
+
+    public void setPublicToken(String publicToken) {
+        this.publicToken = publicToken;
+    }
+
+    public String getNumeroDocument() {
+        return numeroDocument;
+    }
+
+    public void setNumeroDocument(String numeroDocument) {
+        this.numeroDocument = numeroDocument;
     }
 }

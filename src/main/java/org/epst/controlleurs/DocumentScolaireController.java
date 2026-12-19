@@ -1,8 +1,10 @@
 package org.epst.controlleurs;
 
+import org.eclipse.microprofile.config.inject.ConfigProperty;
 import org.epst.models.document_scolaire.documents.Document;
 import org.epst.models.document_scolaire.documents.DocumentHistorique;
 import org.epst.models.document_scolaire.documents.DocumentMetier;
+import org.epst.services.DocumentTemplateService;
 
 import jakarta.inject.Inject;
 import jakarta.transaction.Transactional;
@@ -25,8 +27,58 @@ public class DocumentScolaireController {
     @Inject
     DocumentMetier documentMetier;
 
+    @Inject
+    DocumentTemplateService templateService;
+
+    @ConfigProperty(
+            name = "app.public.base-url",
+            defaultValue = "https://educ-app-serveur-43d00822f87c.herokuapp.com")
+    String publicBaseUrl;
+
     private static final DateTimeFormatter DATE_FORMAT =
             DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm:ss");
+
+    private String baseUrl() {
+        String base = publicBaseUrl == null ? "" : publicBaseUrl.trim();
+        while (base.endsWith("/")) {
+            base = base.substring(0, base.length() - 1);
+        }
+        return base;
+    }
+
+    private String ensurePublicToken(Document document) {
+        if (document.publicToken == null || document.publicToken.trim().isEmpty()) {
+            document.publicToken = java.util.UUID.randomUUID()
+                    .toString().replace("-", "");
+        }
+        return document.publicToken;
+    }
+
+    private String publicUrl(Document document) {
+        return baseUrl() + "/documentscolaire/public/" + ensurePublicToken(document);
+    }
+
+    private String qrCodeUrl(Document document) {
+        return baseUrl() + "/documentscolaire/qrcode/" + ensurePublicToken(document);
+    }
+
+    private byte[] chargerRessource(String chemin) {
+        try (java.io.InputStream is = Thread.currentThread()
+                .getContextClassLoader().getResourceAsStream(chemin)) {
+            return is == null ? null : is.readAllBytes();
+        } catch (IOException ignored) {
+            return null;
+        }
+    }
+
+    private String ensureNumeroDocument(Document document) {
+        if (document.numeroDocument == null || document.numeroDocument.trim().isEmpty()) {
+            String annee = String.valueOf(java.time.LocalDate.now().getYear());
+            document.numeroDocument =
+                    "MINEDU-NC/IGE/8000/" + document.id + "/" + annee;
+        }
+        return document.numeroDocument;
+    }
 
     private String maintenant() {
         return LocalDateTime.now().format(DATE_FORMAT);
@@ -34,6 +86,13 @@ public class DocumentScolaireController {
 
     private static String texte(Object value) {
         return value == null ? "" : value.toString().trim();
+    }
+
+    private static String normaliserPourTri(String valeur) {
+        if (valeur == null) return "";
+        return java.text.Normalizer.normalize(valeur, java.text.Normalizer.Form.NFD)
+                .replaceAll("\\p{M}", "")
+                .toLowerCase();
     }
 
     private static int entier(Object value, int fallback) {
@@ -109,6 +168,10 @@ public class DocumentScolaireController {
         doc.put("validerParMatricule", document.validerParMatricule);
         doc.put("dateValidation", document.dateValidation);
         doc.put("hasPhoto", document.photo != null && document.photo.length > 0);
+        doc.put("publicToken", ensurePublicToken(document));
+        doc.put("publicUrl", publicUrl(document));
+        doc.put("qrCodeUrl", qrCodeUrl(document));
+        doc.put("numeroDocument", ensureNumeroDocument(document));
         return doc;
     }
 
@@ -138,7 +201,11 @@ public class DocumentScolaireController {
     @Produces(MediaType.TEXT_PLAIN)
     @Transactional
     public Response saveDemande(Document d) throws IOException {
+        if (d.publicToken == null || d.publicToken.trim().isEmpty()) {
+            d.publicToken = java.util.UUID.randomUUID().toString().replace("-", "");
+        }
         d.persist();
+        ensureNumeroDocument(d);
 
         String demandeur = ((d.nom == null ? "" : d.nom) + " "
                 + (d.postnom == null ? "" : d.postnom) + " "
@@ -221,30 +288,37 @@ public class DocumentScolaireController {
     @Transactional
     public List<String> getTypesDocuments() {
         List<String> types = new ArrayList<>(List.of(
-                "Diplôme d'etat",
-                "Diplôme d'aptitude profesionnel",
+                "Attestation d'équivalence",
+                "Attestation de non délivrance de diplôme",
+                "Attestation reussite (EXETAT)",
                 "Brevet professionnel",
                 "Bulletin scolaire",
                 "Certificat d'étude primaire",
-                "Note d'acquis de droit",
-                "Attestation reussite (EXETAT)",
-                "Attestation de N.D.D",
-                "Releve de côtes",
-                "Performance par épreuve et par établissement",
-                "Attestation d'équivalence",
                 "Certificat de réussite à l'examen d'état",
-                "Attestation de non délivrance de diplôme"
+                "Diplôme d'aptitude profesionnel",
+                // Masqué temporairement : "Diplôme d'etat",
+                "Note d'acquis de droit",
+                "Performance par épreuve et par établissement",
+                "Releve de côtes"
         ));
 
         java.util.LinkedHashSet<String> uniques = new java.util.LinkedHashSet<>(types);
         List<Document> documents = Document.listAll();
         for (Document document : documents) {
-            if (document.documenrDemande != null
-                    && !document.documenrDemande.trim().isEmpty()) {
-                uniques.add(document.documenrDemande.trim());
+            if (document.documenrDemande != null) {
+                String valeur = document.documenrDemande.trim();
+                String norm = normaliserPourTri(valeur);
+                boolean masque = valeur.equalsIgnoreCase("Attestation de N.D.D")
+                        || norm.equals("diplome d'etat")
+                        || norm.equals("diplome d etat");
+                if (!valeur.isEmpty() && !masque) {
+                    uniques.add(valeur);
+                }
             }
         }
-        return new ArrayList<>(uniques);
+        List<String> result = new ArrayList<>(uniques);
+        result.sort(Comparator.comparing(DocumentScolaireController::normaliserPourTri));
+        return result;
     }
 
     @Path("dossier/{id}")
@@ -313,6 +387,8 @@ public class DocumentScolaireController {
         document.validerPar = admin;
         document.validerParMatricule = matricule;
         document.dateValidation = maintenant();
+        ensurePublicToken(document);
+        ensureNumeroDocument(document);
 
         ajouterHistorique(document.id, actionPourStatut(status), status,
                 ancienStatut, raison, admin, matricule);
@@ -377,5 +453,83 @@ public class DocumentScolaireController {
     @Produces(MediaType.APPLICATION_JSON)
     public Document getStatus(@QueryParam("id") Long id) {
         return Document.findById(id);
+    }
+
+    @Path("qrcode/{token}")
+    @GET
+    @Produces("image/png")
+    public Response getQrCode(@PathParam("token") String token) {
+        Document document = Document.find("publicToken", token).firstResult();
+        if (document == null) {
+            return Response.status(Response.Status.NOT_FOUND).build();
+        }
+        String url = publicUrl(document);
+        byte[] png = templateService.genererQrCode(url, 360);
+        return Response.ok(png)
+                .type("image/png")
+                .header("Cache-Control", "no-cache")
+                .build();
+    }
+
+    @Path("public/{token}/pdf")
+    @GET
+    @Produces("application/pdf")
+    @Transactional
+    public Response getPublicDocumentPdf(@PathParam("token") String token) {
+        Document document = Document.find("publicToken", token).firstResult();
+        if (document == null) {
+            return Response.status(Response.Status.NOT_FOUND).build();
+        }
+        if (document.valider != 1) {
+            return Response.status(Response.Status.FORBIDDEN)
+                    .entity("Document en attente de validation")
+                    .type(MediaType.TEXT_PLAIN)
+                    .build();
+        }
+        ensureNumeroDocument(document);
+        byte[] qr = templateService.genererQrCode(publicUrl(document), 360);
+        byte[] logo = chargerRessource("META-INF/resources/logo_inspection_generale.png");
+        byte[] cachet = chargerRessource("META-INF/resources/cachet_inspection_generale.png");
+        byte[] signature = chargerRessource(
+                "META-INF/resources/signature_inspection_generale.png");
+        byte[] pdf = templateService.genererPdf(document, qr, logo, cachet, signature);
+        return Response.ok(pdf)
+                .type("application/pdf")
+                .header("Content-Disposition",
+                        "inline; filename=\"document-" + document.id + ".pdf\"")
+                .header("Cache-Control", "no-cache")
+                .build();
+    }
+
+    @Path("public/{token}")
+    @GET
+    @Produces(MediaType.TEXT_HTML)
+    @Transactional
+    public Response getPublicDocument(@PathParam("token") String token) {
+        Document document = Document.find("publicToken", token).firstResult();
+        if (document == null) {
+            return Response.status(Response.Status.NOT_FOUND)
+                    .type("text/html; charset=utf-8")
+                    .entity(templateService.pageAttente(null))
+                    .build();
+        }
+        if (document.valider != 1) {
+            return Response.ok(templateService.pageAttente(document))
+                    .type("text/html; charset=utf-8")
+                    .build();
+        }
+        ensureNumeroDocument(document);
+        String base = baseUrl();
+        String url = base + "/documentscolaire/public/" + document.publicToken;
+        String qr = base + "/documentscolaire/qrcode/" + document.publicToken;
+        String logo = base + "/logo_inspection_generale.png";
+        String cachet = base + "/cachet_inspection_generale.png";
+        String signature = base + "/signature_inspection_generale.png";
+        String html = templateService.genererHtml(
+                document, url, qr, logo, cachet, signature);
+        return Response.ok(html)
+                .type("text/html; charset=utf-8")
+                .header("Cache-Control", "no-cache")
+                .build();
     }
 }
