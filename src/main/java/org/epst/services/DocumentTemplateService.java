@@ -332,6 +332,16 @@ public class DocumentTemplateService {
         return new float[]{736f, 613f, 65f, 80f};
     }
 
+    private float[] boiteQrNouveauDocument(String typeNormalise) {
+        // Le DAP dispose d'un emplacement QR prévu dans sa maquette.
+        if (estDiplomeAptitude(typeNormalise)) {
+            return new float[]{76f, 584f, 82f};
+        }
+        // Les deux autres fonds ont été cadrés sans la souche de gauche.
+        // Leur QR est placé dans la marge basse, hors des champs du titre.
+        return new float[]{40f, 736f, 64f};
+    }
+
     private float tailleChamp(ChampDocument c) {
         float facteur = c.bold ? 0.58f : 0.54f;
         float max = c.w / Math.max(1f, c.text.length() * facteur);
@@ -449,12 +459,13 @@ public class DocumentTemplateService {
                     .append("</div>");
         }
         String qrHtml = "";
-        if (estDiplomeAptitude(typeNormalise) && qrUrl != null && !qrUrl.trim().isEmpty()) {
+        if (qrUrl != null && !qrUrl.trim().isEmpty()) {
+            float[] boiteQr = boiteQrNouveauDocument(typeNormalise);
             qrHtml = "<img class=\"qr\" src=\"" + esc(qrUrl) + "\" alt=\"QR code de vérification\" style=\""
-                    + "left:" + pourcentagePosition(76, largeurPage) + "%;"
-                    + "top:" + pourcentagePosition(584, hauteurPage) + "%;"
-                    + "width:" + pourcentagePosition(82, largeurPage) + "%;"
-                    + "height:" + pourcentagePosition(82, hauteurPage) + "%;\">";
+                    + "left:" + pourcentagePosition(boiteQr[0], largeurPage) + "%;"
+                    + "top:" + pourcentagePosition(boiteQr[1], hauteurPage) + "%;"
+                    + "width:" + pourcentagePosition(boiteQr[2], largeurPage) + "%;"
+                    + "height:" + pourcentagePosition(boiteQr[2], hauteurPage) + "%;\">";
         }
         String photoHtml = "";
         if (document.photo != null && document.photo.length > 0
@@ -555,11 +566,11 @@ public class DocumentTemplateService {
                 ColumnText.showTextAligned(cb, alignment,
                         new Paragraph(c.text, font), xTexte, yBaseline, 0);
             }
-            if (estDiplomeAptitude(typeNormalise)
-                    && qrBytes != null && qrBytes.length > 0) {
+            if (qrBytes != null && qrBytes.length > 0) {
+                float[] boiteQr = boiteQrNouveauDocument(typeNormalise);
                 Image qr = Image.getInstance(qrBytes);
-                qr.scaleAbsolute(82, 82);
-                qr.setAbsolutePosition(76, pageH - 584 - 82);
+                qr.scaleAbsolute(boiteQr[2], boiteQr[2]);
+                qr.setAbsolutePosition(boiteQr[0], pageH - boiteQr[1] - boiteQr[2]);
                 cb.addImage(qr);
             }
             pdf.close();
@@ -741,14 +752,15 @@ public class DocumentTemplateService {
                 + "<p>Cette situation concerne <em>mutatis mutandis</em> " + nomme + " "
                 + "<strong>" + esc(nomComplet) + "</strong>, " + naissance + " à <strong>" + esc(lieu)
                 + "</strong> le <strong>" + esc(dateNaissance) + "</strong>, qui a réussi avec "
-                + "<strong>" + POURCENTAGE_VIDE + " %</strong> des points en Section <strong>"
+                + "<strong>" + pourcentage(document) + " %</strong> des points en Section <strong>"
                 + esc(section) + "</strong>, Option <strong>" + esc(option) + "</strong>, "
                 + "dans l'établissement <strong>" + esc(ecole) + "</strong>, implanté dans la "
                 + libelleProvince(province) + "<strong>" + esc(province) + "</strong>.</p>"
                 + "<p>En outre, je confirme que cette situation sera normalisée dans le meilleur "
                 + "délai en faveur de tous les impétrants.</p>"
                 + "<p>La présente est établie à la demande " + demande
-                + " pour servir et faire valoir ce que de droit.</p>";
+                + " pour servir et faire valoir ce que de droit.</p>"
+                + blocResultats(document, false);
     }
 
     private String contenuEquivalence(Document document) {
@@ -774,12 +786,13 @@ public class DocumentTemplateService {
                 + "décerné(e) à <strong>" + esc(province) + " (RÉPUBLIQUE DÉMOCRATIQUE DU CONGO)</strong> "
                 + "à la date du <strong>" + esc(dateValidation(document)) + "</strong> "
                 + "par l'Établissement <strong>" + esc(ecole) + "</strong> avec la mention <strong>"
-                + MENTION_VIDE + "</strong>, soit <strong>" + POURCENTAGE_VIDE + "%</strong>,</p>"
+                + mention(document) + "</strong>, soit <strong>" + pourcentage(document) + "%</strong>,</p>"
                 + "<p>Certifie par la présente que ledit titre scolaire du niveau de "
                 + "<strong>QUATRE</strong> ans des humanités est l'équivalent du "
                 + "<strong>DIPLÔME D'ÉTAT</strong>, Section <strong>" + esc(section)
                 + "</strong>, Option <strong>" + esc(option) + "</strong> "
-                + "en République Démocratique du Congo.</p>";
+                + "en République Démocratique du Congo.</p>"
+                + blocResultats(document, false);
     }
 
     private String contenuCertificationReussite(Document document) {
@@ -806,11 +819,12 @@ public class DocumentTemplateService {
                 + esc(ecole) + "</strong>, implanté dans la Province de <strong>" + esc(province)
                 + "</strong>, a réussi à l'Examen d'État, session <strong>" + esc(annee)
                 + "</strong>, en Section <strong>" + esc(section) + "</strong>, Option <strong>"
-                + esc(option) + "</strong>, avec <strong>" + POURCENTAGE_VIDE
+                + esc(option) + "</strong>, avec <strong>" + pourcentage(document)
                 + " %</strong> des points et que de ce fait, le diplôme d'État lui a été délivré le "
                 + "<strong>" + esc(dateValidation(document)) + "</strong>.</p>"
                 + "<p>La présente est établie en faveur " + susnomme + " pour servir et faire valoir "
-                + "ce que de droit après constat de la perte de l'original de son Diplôme.</p>";
+                + "ce que de droit après constat de la perte de l'original de son Diplôme.</p>"
+                + blocResultats(document, false);
     }
 
     private String contenuAQuiDeDroit(Document document) {
@@ -840,14 +854,15 @@ public class DocumentTemplateService {
                 + "<p>Cette situation concerne <em>mutatis mutandis</em> " + nomme + " "
                 + "<strong>" + esc(nomComplet) + "</strong>, " + naissance + " à <strong>" + esc(lieu)
                 + "</strong>, le <strong>" + esc(dateNaissance) + "</strong>, qui a réussi avec "
-                + "<strong>" + POURCENTAGE_VIDE + " %</strong> des points en Section <strong>"
+                + "<strong>" + pourcentage(document) + " %</strong> des points en Section <strong>"
                 + esc(section) + "</strong>, Option <strong>" + esc(option) + "</strong>, "
                 + "finaliste de l'établissement <strong>" + esc(ecole) + "</strong>, implanté dans la "
                 + libelleProvince(province) + "<strong>" + esc(province) + "</strong>.</p>"
                 + "<p>En outre, je confirme que cette situation sera normalisée dans le meilleur "
                 + "délai aussi bien en faveur de tous les autres impétrants concernés.</p>"
                 + "<p>La présente est établie à la demande " + demande
-                + " pour servir et faire valoir ce que de droit.</p>";
+                + " pour servir et faire valoir ce que de droit.</p>"
+                + blocResultats(document, false);
     }
 
     private String contenuGenerique(Document document, String type) {
@@ -868,7 +883,36 @@ public class DocumentTemplateService {
                 + esc(lieu) + "</strong> le <strong>" + esc(dateNaissance) + "</strong>.</p>"
                 + "<p>Établissement : <strong>" + esc(ecole) + "</strong> — Option : <strong>"
                 + esc(option) + "</strong> — Année scolaire : <strong>" + esc(annee) + "</strong>.</p>"
-                + "<p>Le présent document est délivré pour servir et valoir ce que de droit.</p>";
+                + "<p>Le présent document est délivré pour servir et valoir ce que de droit.</p>"
+                + blocResultats(document, true);
+    }
+
+    private String pourcentage(Document document) {
+        String value = safe(document.resultatPourcentage, POURCENTAGE_VIDE).trim();
+        return value.endsWith("%") ? value.substring(0, value.length() - 1).trim() : value;
+    }
+
+    private String mention(Document document) {
+        return esc(safe(document.resultatMention, MENTION_VIDE));
+    }
+
+    private String blocResultats(Document document, boolean inclurePourcentageEtMention) {
+        if (document.resultatChamps == null || document.resultatChamps.isEmpty()) return "";
+        StringBuilder html = new StringBuilder("<table class=\"resultats-archive\">")
+                .append("<thead><tr><th>Élément</th><th>Résultat</th></tr></thead><tbody>");
+        int lignes = 0;
+        for (Map.Entry<String, String> entry : document.resultatChamps.entrySet()) {
+            String label = safe(entry.getKey(), "").trim();
+            String normalized = normaliser(label);
+            if (!inclurePourcentageEtMention
+                    && (normalized.equals("pourcentage") || normalized.equals("mention"))
+                    || safe(entry.getValue(), "").isBlank()) continue;
+            html.append("<tr><th>").append(esc(label)).append("</th><td>")
+                    .append(esc(entry.getValue())).append("</td></tr>");
+            lignes++;
+        }
+        if (lignes == 0) return "";
+        return html.append("</tbody></table>").toString();
     }
 
     private boolean estNonDelivrance(String typeNormalise) {

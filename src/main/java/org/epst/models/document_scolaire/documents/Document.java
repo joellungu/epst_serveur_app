@@ -1,12 +1,15 @@
 package org.epst.models.document_scolaire.documents;
 
 import com.fasterxml.jackson.annotation.JsonFormat;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import io.quarkus.hibernate.orm.panache.PanacheEntity;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Lob;
+import jakarta.persistence.Transient;
 import java.time.LocalDate;
+import java.util.Map;
 
 @Entity
 public class Document extends PanacheEntity {
@@ -53,6 +56,19 @@ public class Document extends PanacheEntity {
     public String assistantPrenom;
     public String assistantTelephone;
     public String assistantAffinite;
+    // Procuration obligatoire lorsque la demande est deposee par un tiers (photo ou PDF)
+    @JsonIgnore
+    public byte[] procuration;
+    public String procurationExt;
+    public String procurationNom;
+
+    /** Résultats d'archive joints à la volée pour les rendus HTML/PDF. */
+    @Transient
+    public Map<String, String> resultatChamps;
+    @Transient
+    public String resultatPourcentage;
+    @Transient
+    public String resultatMention;
 
     public String getReference() {
         return reference;
@@ -306,4 +322,15 @@ public class Document extends PanacheEntity {
     public void setAssistantTelephone(String assistantTelephone) { this.assistantTelephone = assistantTelephone; }
     public String getAssistantAffinite() { return assistantAffinite; }
     public void setAssistantAffinite(String assistantAffinite) { this.assistantAffinite = assistantAffinite; }
+
+    @JsonIgnore
+    public byte[] getProcuration() { return procuration; }
+    public void setProcuration(byte[] procuration) { this.procuration = procuration; }
+    public String getProcurationExt() { return procurationExt; }
+    public void setProcurationExt(String procurationExt) { this.procurationExt = procurationExt; }
+    public String getProcurationNom() { return procurationNom; }
+    public void setProcurationNom(String procurationNom) { this.procurationNom = procurationNom; }
+    public boolean isHasProcuration() {
+        return procuration != null && procuration.length > 0;
+    }
 }

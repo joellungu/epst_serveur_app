@@ -10,7 +10,9 @@ import software.amazon.awssdk.core.sync.RequestBody;
 import software.amazon.awssdk.http.urlconnection.UrlConnectionHttpClient;
 import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.s3.S3Client;
+import software.amazon.awssdk.core.ResponseInputStream;
 import software.amazon.awssdk.services.s3.model.DeleteObjectRequest;
+import software.amazon.awssdk.services.s3.model.GetObjectResponse;
 import software.amazon.awssdk.services.s3.model.GetObjectRequest;
 import software.amazon.awssdk.services.s3.model.HeadObjectRequest;
 import software.amazon.awssdk.services.s3.model.HeadObjectResponse;
@@ -34,6 +36,7 @@ public class BibliothequeStorageService {
 
     private static final Logger LOG = Logger.getLogger(BibliothequeStorageService.class);
     private static final String KEY_PREFIX = "bibliotheque/cours/";
+    private static final String DOCUMENT_IMPORT_PREFIX = "documents/imports/";
 
     @ConfigProperty(name = "bibliotheque.storage.s3.access-key-id", defaultValue = "")
     String accessKeyId;
@@ -102,6 +105,50 @@ public class BibliothequeStorageService {
                 headers,
                 Instant.now().plus(duration)
         );
+    }
+
+    /** Upload direct vers S3 pour les classeurs nationaux volumineux. */
+    public UploadTarget createDocumentImportUploadTarget(
+            Long importId, String originalName, String contentType) {
+        ensureClients();
+        String key = DOCUMENT_IMPORT_PREFIX + importId + "/"
+                + UUID.randomUUID() + "-" + sanitizeFileName(originalName);
+        String normalizedContentType = normalizeContentType(contentType);
+        PutObjectRequest objectRequest = PutObjectRequest.builder()
+                .bucket(bucket)
+                .key(key)
+                .contentType(normalizedContentType)
+                .build();
+        Duration duration = Duration.ofMinutes(Math.max(1, uploadUrlDurationMinutes));
+        PresignedPutObjectRequest signed = presigner.presignPutObject(
+                PutObjectPresignRequest.builder()
+                        .signatureDuration(duration)
+                        .putObjectRequest(objectRequest)
+                        .build());
+        Map<String, String> headers = new LinkedHashMap<>();
+        signed.signedHeaders().forEach((name, values) -> {
+            if (!"host".equalsIgnoreCase(name)) {
+                headers.put(name, String.join(",", values));
+            }
+        });
+        return new UploadTarget(
+                signed.url().toExternalForm(), key, headers,
+                Instant.now().plus(duration));
+    }
+
+    public boolean isKeyForDocumentImport(Long importId, String key) {
+        return importId != null && key != null
+                && key.startsWith(DOCUMENT_IMPORT_PREFIX + importId + "/");
+    }
+
+    public InputStream openDocumentImport(Long importId, String key) {
+        ensureClients();
+        if (!isKeyForDocumentImport(importId, key)) {
+            throw new IllegalArgumentException("Clé de fichier d'import invalide.");
+        }
+        ResponseInputStream<GetObjectResponse> response = client.getObject(
+                GetObjectRequest.builder().bucket(bucket).key(key).build());
+        return response;
     }
 
     public String createObjectKey(Long coursId, String originalName) {

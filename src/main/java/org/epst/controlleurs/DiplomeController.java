@@ -11,9 +11,24 @@ import java.io.IOException;
 import java.util.HashMap;
 import java.util.LinkedList;
 import java.util.List;
+import java.util.Map;
 
 @Path("diplome")
 public class DiplomeController {
+
+    private static boolean estDemandeAssistee(String demandeurType) {
+        return demandeurType != null && demandeurType.toLowerCase().contains("assist");
+    }
+
+    private static String mediaTypePourProcuration(String ext) {
+        String valeur = ext == null ? "" : ext.trim().toLowerCase();
+        if (valeur.contains("pdf")) return "application/pdf";
+        if (valeur.contains("png")) return "image/png";
+        if (valeur.contains("jpg") || valeur.contains("jpeg")) return "image/jpeg";
+        if (valeur.contains("webp")) return "image/webp";
+        if (valeur.contains("gif")) return "image/gif";
+        return MediaType.APPLICATION_OCTET_STREAM;
+    }
 
     //
     @Path("enregistrement")
@@ -22,6 +37,16 @@ public class DiplomeController {
     @Produces(MediaType.APPLICATION_JSON)
     @Transactional
     public Response saveDemande(DemandeDiplome d) throws IOException {
+        if (estDemandeAssistee(d.demandeurType)
+                && (d.procuration == null || d.procuration.length == 0)) {
+            return Response.status(Response.Status.BAD_REQUEST)
+                    .type(MediaType.APPLICATION_JSON)
+                    .entity(Map.of(
+                            "error",
+                            "Une procuration (photo ou PDF) est obligatoire pour une "
+                                    + "demande déposée par un tiers."))
+                    .build();
+        }
         //System.out.println("La demande: "+hashMap.get("nom"));
         //
         d.persist();
@@ -112,5 +137,29 @@ public class DiplomeController {
         return Response.ok().entity(documents).build();
     }
 
-
+    @Path("procuration/{id}")
+    @GET
+    @Produces(MediaType.WILDCARD)
+    public Response getProcuration(@PathParam("id") Long id) {
+        DemandeDiplome demande = DemandeDiplome.findById(id);
+        if (demande == null || demande.procuration == null
+                || demande.procuration.length == 0) {
+            return Response.status(Response.Status.NOT_FOUND)
+                    .entity("Procuration introuvable")
+                    .type(MediaType.TEXT_PLAIN)
+                    .build();
+        }
+        String ext = demande.procurationExt == null
+                ? "" : demande.procurationExt.trim().toLowerCase();
+        if (ext.startsWith(".")) ext = ext.substring(1);
+        String nom = demande.procurationNom == null
+                ? "" : demande.procurationNom.trim().replaceAll("[\\r\\n\"]", "_");
+        if (nom.isEmpty()) {
+            nom = "procuration-" + demande.id + (ext.isEmpty() ? "" : "." + ext);
+        }
+        return Response.ok(demande.procuration, mediaTypePourProcuration(ext))
+                .header("Content-Disposition", "inline; filename=\"" + nom + "\"")
+                .header("Cache-Control", "no-cache")
+                .build();
+    }
 }

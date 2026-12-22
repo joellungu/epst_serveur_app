@@ -6,6 +6,7 @@ import org.epst.models.document_scolaire.documents.DocumentHistorique;
 import org.epst.models.document_scolaire.documents.DocumentMetier;
 import org.epst.models.document_scolaire.documents.TarifDocument;
 import org.epst.services.DocumentTemplateService;
+import org.epst.services.DocumentResultatService;
 
 import jakarta.inject.Inject;
 import jakarta.transaction.Transactional;
@@ -31,6 +32,9 @@ public class DocumentScolaireController {
     @Inject
     DocumentTemplateService templateService;
 
+    @Inject
+    DocumentResultatService resultatService;
+
     @ConfigProperty(
             name = "app.public.base-url",
             defaultValue = "https://educ-app-serveur-43d00822f87c.herokuapp.com")
@@ -45,6 +49,20 @@ public class DocumentScolaireController {
             base = base.substring(0, base.length() - 1);
         }
         return base;
+    }
+
+    private static boolean estDemandeAssistee(String demandeurType) {
+        return normaliserPourTri(demandeurType).contains("assist");
+    }
+
+    private static String mediaTypePourProcuration(String ext) {
+        String valeur = normaliserPourTri(ext);
+        if (valeur.contains("pdf")) return "application/pdf";
+        if (valeur.contains("png")) return "image/png";
+        if (valeur.contains("jpg") || valeur.contains("jpeg")) return "image/jpeg";
+        if (valeur.contains("webp")) return "image/webp";
+        if (valeur.contains("gif")) return "image/gif";
+        return MediaType.APPLICATION_OCTET_STREAM;
     }
 
     private String ensurePublicToken(Document document) {
@@ -179,6 +197,13 @@ public class DocumentScolaireController {
         doc.put("assistantPrenom", document.assistantPrenom);
         doc.put("assistantTelephone", document.assistantTelephone);
         doc.put("assistantAffinite", document.assistantAffinite);
+        boolean hasProcuration = document.procuration != null && document.procuration.length > 0;
+        doc.put("hasProcuration", hasProcuration);
+        doc.put("procurationExt", document.procurationExt);
+        doc.put("procurationNom", document.procurationNom);
+        doc.put("procurationUrl", hasProcuration
+                ? baseUrl() + "/documentscolaire/procuration/" + document.id
+                : null);
         return doc;
     }
 
@@ -208,6 +233,16 @@ public class DocumentScolaireController {
     @Produces(MediaType.TEXT_PLAIN)
     @Transactional
     public Response saveDemande(Document d) throws IOException {
+        if (estDemandeAssistee(d.demandeurType)
+                && (d.procuration == null || d.procuration.length == 0)) {
+            return Response.status(Response.Status.BAD_REQUEST)
+                    .type(MediaType.APPLICATION_JSON)
+                    .entity(Map.of(
+                            "error",
+                            "Une procuration (photo ou PDF) est obligatoire pour une "
+                                    + "demande déposée par un tiers."))
+                    .build();
+        }
         if (d.publicToken == null || d.publicToken.trim().isEmpty()) {
             d.publicToken = java.util.UUID.randomUUID().toString().replace("-", "");
         }
@@ -478,6 +513,7 @@ public class DocumentScolaireController {
         Map<String, Object> dossier = new HashMap<>();
         dossier.put("document", documentMap(document));
         dossier.put("historique", historiqueList(id));
+        dossier.put("resultatValidation", resultatService.validationCourante(id));
         return Response.ok(dossier).build();
     }
 
@@ -537,6 +573,32 @@ public class DocumentScolaireController {
         return document.photo;
     }
 
+    @Path("procuration/{id}")
+    @GET
+    @Produces(MediaType.WILDCARD)
+    public Response getProcuration(@PathParam("id") Long id) {
+        Document document = Document.findById(id);
+        if (document == null || document.procuration == null
+                || document.procuration.length == 0) {
+            return Response.status(Response.Status.NOT_FOUND)
+                    .entity("Procuration introuvable")
+                    .type(MediaType.TEXT_PLAIN)
+                    .build();
+        }
+        String ext = document.procurationExt == null
+                ? "" : document.procurationExt.trim().toLowerCase();
+        if (ext.startsWith(".")) ext = ext.substring(1);
+        String nom = document.procurationNom == null
+                ? "" : document.procurationNom.trim().replaceAll("[\\r\\n\"]", "_");
+        if (nom.isEmpty()) {
+            nom = "procuration-" + document.id + (ext.isEmpty() ? "" : "." + ext);
+        }
+        return Response.ok(document.procuration, mediaTypePourProcuration(ext))
+                .header("Content-Disposition", "inline; filename=\"" + nom + "\"")
+                .header("Cache-Control", "no-cache")
+                .build();
+    }
+
     @Path("decision/{id}")
     @PUT
     @Consumes(MediaType.APPLICATION_JSON)
@@ -562,6 +624,14 @@ public class DocumentScolaireController {
                     .build();
         }
 
+        if (status == 1 && resultatService.requiertResultat(document.documenrDemande)
+                && !resultatService.aValidationApprouvee(document.id)) {
+            return Response.status(Response.Status.CONFLICT)
+                    .entity(Map.of("error", "Le résultat d'archive doit être comparé et validé "
+                            + "par un administrateur avant la génération du document."))
+                    .build();
+        }
+
         document.valider = status;
         document.raison = raison;
         document.validerPar = admin;
@@ -583,14 +653,20 @@ public class DocumentScolaireController {
     @PUT
     @Produces(MediaType.APPLICATION_JSON)
     @Transactional
-    public void setStatus(@PathParam("id") Long id,
+    public Response setStatus(@PathParam("id") Long id,
                           @PathParam("status") int status,
                           @QueryParam("admin") String admin,
                           @QueryParam("matricule") String matricule,
                           String raison) {
         Document document = Document.findById(id);
         if (document == null) {
-            return;
+            return Response.status(Response.Status.NOT_FOUND).build();
+        }
+        if (status == 1 && resultatService.requiertResultat(document.documenrDemande)
+                && !resultatService.aValidationApprouvee(document.id)) {
+            return Response.status(Response.Status.CONFLICT)
+                    .entity(Map.of("error", "Le résultat d'archive doit être validé avant la génération."))
+                    .build();
         }
         int ancienStatut = document.valider;
         document.valider = status;
@@ -603,18 +679,25 @@ public class DocumentScolaireController {
         ajouterHistorique(document.id, actionPourStatut(status), status,
                 ancienStatut, raison, document.validerPar,
                 document.validerParMatricule);
+        return Response.noContent().build();
     }
 
     @Path("saturer/{id}/{cenome}/{status}")
     @GET
     @Produces(MediaType.APPLICATION_JSON)
     @Transactional
-    public void setExpirer(@PathParam("id") Long id,
+    public Response setExpirer(@PathParam("id") Long id,
                            @PathParam("cenome") String cenome,
                            @PathParam("status") int status) {
         Document document = Document.findById(id);
         if (document == null) {
-            return;
+            return Response.status(Response.Status.NOT_FOUND).build();
+        }
+        if (status == 1 && resultatService.requiertResultat(document.documenrDemande)
+                && !resultatService.aValidationApprouvee(document.id)) {
+            return Response.status(Response.Status.CONFLICT)
+                    .entity(Map.of("error", "Le résultat d'archive doit être validé avant la génération."))
+                    .build();
         }
         int ancienStatut = document.valider;
         document.valider = status;
@@ -625,6 +708,7 @@ public class DocumentScolaireController {
 
         ajouterHistorique(document.id, actionPourStatut(status), status,
                 ancienStatut, null, cenome, "");
+        return Response.noContent().build();
     }
 
     @Path("statusdem")
@@ -666,6 +750,7 @@ public class DocumentScolaireController {
                     .type(MediaType.TEXT_PLAIN)
                     .build();
         }
+        resultatService.chargerDansDocument(document);
         ensureNumeroDocument(document);
         byte[] qr = templateService.genererQrCode(publicUrl(document), 360);
         byte[] logo = chargerRessource("META-INF/resources/logo_inspection_generale.png");
@@ -717,6 +802,7 @@ public class DocumentScolaireController {
                     .type("text/html; charset=utf-8")
                     .build();
         }
+        resultatService.chargerDansDocument(document);
         ensureNumeroDocument(document);
         String base = baseUrl();
         String url = base + "/documentscolaire/public/" + document.publicToken;
