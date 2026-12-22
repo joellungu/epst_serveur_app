@@ -204,6 +204,10 @@ public class DocumentScolaireController {
         doc.put("procurationUrl", hasProcuration
                 ? baseUrl() + "/documentscolaire/procuration/" + document.id
                 : null);
+        boolean resultatRequis = resultatService.requiertResultat(document.documenrDemande);
+        doc.put("resultatRequis", resultatRequis);
+        doc.put("resultatValide",
+                resultatRequis && resultatService.aValidationApprouvee(document.id));
         return doc;
     }
 
