@@ -4,6 +4,7 @@ import org.eclipse.microprofile.config.inject.ConfigProperty;
 import org.epst.models.document_scolaire.documents.Document;
 import org.epst.models.document_scolaire.documents.DocumentHistorique;
 import org.epst.models.document_scolaire.documents.DocumentMetier;
+import org.epst.models.document_scolaire.documents.TarifDocument;
 import org.epst.services.DocumentTemplateService;
 
 import jakarta.inject.Inject;
@@ -172,6 +173,12 @@ public class DocumentScolaireController {
         doc.put("publicUrl", publicUrl(document));
         doc.put("qrCodeUrl", qrCodeUrl(document));
         doc.put("numeroDocument", ensureNumeroDocument(document));
+        doc.put("demandeurType", document.demandeurType);
+        doc.put("assistantNom", document.assistantNom);
+        doc.put("assistantPostnom", document.assistantPostnom);
+        doc.put("assistantPrenom", document.assistantPrenom);
+        doc.put("assistantTelephone", document.assistantTelephone);
+        doc.put("assistantAffinite", document.assistantAffinite);
         return doc;
     }
 
@@ -222,7 +229,12 @@ public class DocumentScolaireController {
     @Produces(MediaType.APPLICATION_JSON)
     @Transactional
     public Response getAllDemandeEnCour(@QueryParam("province") String province,
-                                        @QueryParam("valider") Integer valider) {
+                                        @QueryParam("valider") Integer valider,
+                                        @QueryParam("typeDocument") String typeDocument,
+                                        @QueryParam("ecole") String ecole,
+                                        @QueryParam("provinceEducationnel") String provinceEducationnel,
+                                        @QueryParam("demandeurType") String demandeurType,
+                                        @QueryParam("q") String q) {
         List<Document> documents;
         boolean hasProvince = province != null && !province.trim().isEmpty();
 
@@ -237,14 +249,60 @@ public class DocumentScolaireController {
             documents = Document.listAll();
         }
 
-        documents.sort(Comparator.comparingLong(
+        // Filtres optionnels pour l'interface Admin Documents.
+        String typeNorm = normaliserPourTri(typeDocument);
+        String ecoleNorm = normaliserPourTri(ecole);
+        String provinceEduNorm = normaliserPourTri(provinceEducationnel);
+        String demandeurNorm = normaliserPourTri(demandeurType);
+        String recherche = normaliserPourTri(q);
+        List<Document> filtres = new ArrayList<>();
+        for (Document document : documents) {
+            if (!typeNorm.isEmpty()
+                    && !normaliserPourTri(document.documenrDemande).equals(typeNorm)) {
+                continue;
+            }
+            if (!ecoleNorm.isEmpty()
+                    && !normaliserPourTri(document.ecole).equals(ecoleNorm)) {
+                continue;
+            }
+            if (!provinceEduNorm.isEmpty()
+                    && !normaliserPourTri(document.provinceEducationnel).equals(provinceEduNorm)) {
+                continue;
+            }
+            if (!demandeurNorm.isEmpty()) {
+                boolean estAssiste = demandeurNorm.contains("assist");
+                boolean docAssiste = normaliserPourTri(document.demandeurType).contains("assist");
+                if (estAssiste != docAssiste) continue;
+            }
+            if (!recherche.isEmpty()) {
+                String haystack = normaliserPourTri(
+                        safeText(document.nom) + " "
+                                + safeText(document.postnom) + " "
+                                + safeText(document.prenom) + " "
+                                + safeText(document.matricule) + " "
+                                + safeText(document.documenrDemande) + " "
+                                + safeText(document.ecole) + " "
+                                + safeText(document.provinceEcole) + " "
+                                + safeText(document.provinceEducationnel) + " "
+                                + safeText(document.reference) + " "
+                                + safeText(document.annee) + " "
+                                + safeText(document.assistantNom));
+                if (!haystack.contains(recherche)) continue;
+            }
+            filtres.add(document);
+        }
+        filtres.sort(Comparator.comparingLong(
                 (Document document) -> document.id == null ? 0L : document.id).reversed());
 
         List<HashMap<String, Object>> docs = new LinkedList<>();
-        for (Document document : documents) {
+        for (Document document : filtres) {
             docs.add(documentMap(document));
         }
         return Response.ok().entity(docs).build();
+    }
+
+    private static String safeText(String valeur) {
+        return valeur == null ? "" : valeur;
     }
 
     @Path("all/demande")
@@ -291,12 +349,14 @@ public class DocumentScolaireController {
                 "Attestation d'équivalence",
                 "Attestation de non délivrance de diplôme",
                 "Attestation reussite (EXETAT)",
+                "Brevet de spécialisation professionnelle et pédagogique",
                 "Brevet professionnel",
                 "Bulletin scolaire",
+                "Certificat d'aptitude professionnelle en enseignement",
                 "Certificat d'étude primaire",
                 "Certificat de réussite à l'examen d'état",
-                "Diplôme d'aptitude profesionnel",
-                // Masqué temporairement : "Diplôme d'etat",
+                "Diplôme d'aptitude professionnelle",
+                "Diplôme d'etat",
                 "Note d'acquis de droit",
                 "Performance par épreuve et par établissement",
                 "Releve de côtes"
@@ -309,8 +369,7 @@ public class DocumentScolaireController {
                 String valeur = document.documenrDemande.trim();
                 String norm = normaliserPourTri(valeur);
                 boolean masque = valeur.equalsIgnoreCase("Attestation de N.D.D")
-                        || norm.equals("diplome d'etat")
-                        || norm.equals("diplome d etat");
+                        || norm.equals("diplome d aptitude profesionnel");
                 if (!valeur.isEmpty() && !masque) {
                     uniques.add(valeur);
                 }
@@ -319,6 +378,90 @@ public class DocumentScolaireController {
         List<String> result = new ArrayList<>(uniques);
         result.sort(Comparator.comparing(DocumentScolaireController::normaliserPourTri));
         return result;
+    }
+
+    private double prixParDefaut(String typeDocument) {
+        String norm = normaliserPourTri(typeDocument);
+        if (norm.contains("performance")) return 1.0;
+        return 8.0;
+    }
+
+    private void assurerTarifs(List<String> types) {
+        for (String type : types) {
+            TarifDocument tarif = TarifDocument.find("typeDocument", type).firstResult();
+            if (tarif == null) {
+                tarif = new TarifDocument();
+                tarif.typeDocument = type;
+                tarif.prix = prixParDefaut(type);
+                tarif.persist();
+            }
+        }
+    }
+
+    @Path("tarifs")
+    @GET
+    @Produces(MediaType.APPLICATION_JSON)
+    @Transactional
+    public List<HashMap<String, Object>> getTarifsDocuments() {
+        List<String> types = getTypesDocuments();
+        assurerTarifs(types);
+        List<HashMap<String, Object>> result = new ArrayList<>();
+        for (String type : types) {
+            TarifDocument tarif = TarifDocument.find("typeDocument", type).firstResult();
+            HashMap<String, Object> map = new HashMap<>();
+            map.put("typeDocument", type);
+            map.put("prix", tarif == null ? prixParDefaut(type) : tarif.prix);
+            result.add(map);
+        }
+        return result;
+    }
+
+    @Path("tarifs")
+    @PUT
+    @Consumes(MediaType.APPLICATION_JSON)
+    @Produces(MediaType.APPLICATION_JSON)
+    @Transactional
+    public Response enregistrerTarifsDocuments(List<Map<String, Object>> payload) {
+        if (payload == null) {
+            return Response.status(Response.Status.BAD_REQUEST)
+                    .entity(Map.of("error", "Liste de tarifs manquante"))
+                    .build();
+        }
+        for (Map<String, Object> item : payload) {
+            String type = texte(item.get("typeDocument"));
+            if (type.isEmpty()) {
+                type = texte(item.get("type"));
+            }
+            if (type.isEmpty()) continue;
+            double prix = 0;
+            Object valeur = item.get("prix");
+            if (valeur instanceof Number) {
+                prix = ((Number) valeur).doubleValue();
+            } else if (valeur != null) {
+                try {
+                    prix = Double.parseDouble(valeur.toString().trim().replace(",", "."));
+                } catch (Exception e) {
+                    return Response.status(Response.Status.BAD_REQUEST)
+                            .entity(Map.of("error", "Prix invalide pour " + type))
+                            .build();
+                }
+            }
+            if (prix < 0) {
+                return Response.status(Response.Status.BAD_REQUEST)
+                        .entity(Map.of("error", "Le prix ne peut pas être négatif : " + type))
+                        .build();
+            }
+            TarifDocument tarif = TarifDocument.find("typeDocument", type).firstResult();
+            if (tarif == null) {
+                tarif = new TarifDocument();
+                tarif.typeDocument = type;
+                tarif.prix = prix;
+                tarif.persist();
+            } else {
+                tarif.prix = prix;
+            }
+        }
+        return Response.ok(getTarifsDocuments()).build();
     }
 
     @Path("dossier/{id}")
@@ -336,6 +479,43 @@ public class DocumentScolaireController {
         dossier.put("document", documentMap(document));
         dossier.put("historique", historiqueList(id));
         return Response.ok(dossier).build();
+    }
+
+    @Path("historique/all")
+    @GET
+    @Produces(MediaType.APPLICATION_JSON)
+    @Transactional
+    public List<HashMap<String, Object>> getHistoriqueGlobal() {
+        List<DocumentHistorique> items = new ArrayList<>(DocumentHistorique.listAll());
+        items.sort(Comparator.comparingLong(
+                (DocumentHistorique h) -> h.id == null ? 0L : h.id).reversed());
+        List<HashMap<String, Object>> result = new ArrayList<>();
+        for (DocumentHistorique item : items) {
+            HashMap<String, Object> map = new HashMap<>();
+            map.put("id", item.id);
+            map.put("documentId", item.documentId);
+            map.put("action", item.action);
+            map.put("statut", item.statut);
+            map.put("ancienStatut", item.ancienStatut);
+            map.put("raison", item.raison);
+            map.put("auteur", item.auteur);
+            map.put("auteurMatricule", item.auteurMatricule);
+            map.put("date", item.date);
+            Document document = item.documentId == null ? null
+                    : Document.findById(item.documentId);
+            if (document != null) {
+                map.put("typeDocument", document.documenrDemande);
+                map.put("referenceDocument", document.reference);
+                map.put("ecole", document.ecole);
+                map.put("provinceEducationnel", document.provinceEducationnel);
+                String demandeur = ((document.nom == null ? "" : document.nom) + " "
+                        + (document.postnom == null ? "" : document.postnom) + " "
+                        + (document.prenom == null ? "" : document.prenom)).trim();
+                map.put("demandeur", demandeur);
+            }
+            result.add(map);
+        }
+        return result;
     }
 
     @Path("historique/{id}")
@@ -497,6 +677,25 @@ public class DocumentScolaireController {
                 .type("application/pdf")
                 .header("Content-Disposition",
                         "inline; filename=\"document-" + document.id + ".pdf\"")
+                .header("Cache-Control", "no-cache")
+                .build();
+    }
+
+    @Path("public/{token}/photo")
+    @GET
+    @Produces(MediaType.APPLICATION_OCTET_STREAM)
+    @Transactional
+    public Response getPublicDocumentPhoto(@PathParam("token") String token) {
+        Document document = Document.find("publicToken", token).firstResult();
+        if (document == null || document.photo == null || document.photo.length == 0) {
+            return Response.status(Response.Status.NOT_FOUND).build();
+        }
+        String ext = document.ext1 == null ? "" : document.ext1.toLowerCase();
+        String type = ext.contains("png") ? "image/png"
+                : ext.contains("jpg") || ext.contains("jpeg") ? "image/jpeg"
+                : MediaType.APPLICATION_OCTET_STREAM;
+        return Response.ok(document.photo)
+                .type(type)
                 .header("Cache-Control", "no-cache")
                 .build();
     }

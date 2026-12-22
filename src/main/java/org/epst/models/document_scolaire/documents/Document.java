@@ -46,6 +46,13 @@ public class Document extends PanacheEntity {
     @Column(unique = true)
     public String publicToken;
     public String numeroDocument;
+    // Informations sur le deposant de la demande (lui-meme ou assiste)
+    public String demandeurType;
+    public String assistantNom;
+    public String assistantPostnom;
+    public String assistantPrenom;
+    public String assistantTelephone;
+    public String assistantAffinite;
 
     public String getReference() {
         return reference;
@@ -286,4 +293,17 @@ public class Document extends PanacheEntity {
     public void setNumeroDocument(String numeroDocument) {
         this.numeroDocument = numeroDocument;
     }
+
+    public String getDemandeurType() { return demandeurType; }
+    public void setDemandeurType(String demandeurType) { this.demandeurType = demandeurType; }
+    public String getAssistantNom() { return assistantNom; }
+    public void setAssistantNom(String assistantNom) { this.assistantNom = assistantNom; }
+    public String getAssistantPostnom() { return assistantPostnom; }
+    public void setAssistantPostnom(String assistantPostnom) { this.assistantPostnom = assistantPostnom; }
+    public String getAssistantPrenom() { return assistantPrenom; }
+    public void setAssistantPrenom(String assistantPrenom) { this.assistantPrenom = assistantPrenom; }
+    public String getAssistantTelephone() { return assistantTelephone; }
+    public void setAssistantTelephone(String assistantTelephone) { this.assistantTelephone = assistantTelephone; }
+    public String getAssistantAffinite() { return assistantAffinite; }
+    public void setAssistantAffinite(String assistantAffinite) { this.assistantAffinite = assistantAffinite; }
 }

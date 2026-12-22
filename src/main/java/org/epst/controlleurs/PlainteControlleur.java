@@ -21,6 +21,7 @@ import com.mailjet.client.resource.Emailv31;
 import org.epst.beans.NoteTraitementBean;
 import org.epst.beans.Plainte;
 import org.epst.beans.PlainteAction;
+import org.epst.beans.ThematiquePlainte;
 import org.epst.models.ModelNoteTraitement;
 import org.epst.models.ModelPlainte;
 import org.epst.models.Note_traitement;
@@ -47,6 +48,20 @@ public class PlainteControlleur {
     private static final ObjectMapper mapper = new ObjectMapper();
     private static final DateTimeFormatter DATE_ACTION =
             DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
+    private static final List<String> THEMATIQUES_DEFAUT = List.of(
+            "Gratuité de l'enseignement",
+            "Violences basées sur le genre",
+            "Diplôme d'état",
+            "Examen d'état",
+            "TENAFEP",
+            "TENASOP",
+            "Mesure disciplinaire",
+            "Suspension",
+            "Salaire ou prime",
+            "Corruption",
+            "Matricule",
+            "Autres..."
+    );
     //ModelPlainte modelPlainte = new ModelPlainte();
 
     private static String txt(Object value) {
@@ -74,6 +89,76 @@ public class PlainteControlleur {
             default:
                 return "mise_a_jour";
         }
+    }
+
+    private static String normaliserLibelle(String valeur) {
+        if (valeur == null) return "";
+        return java.text.Normalizer.normalize(valeur, java.text.Normalizer.Form.NFD)
+                .replaceAll("\\p{M}", "")
+                .replaceAll("\\s+", " ")
+                .trim()
+                .toLowerCase();
+    }
+
+    private void assurerThematiquesParDefaut() {
+        if (ThematiquePlainte.count() > 0) return;
+        for (int i = 0; i < THEMATIQUES_DEFAUT.size(); i++) {
+            new ThematiquePlainte(THEMATIQUES_DEFAUT.get(i), i).persist();
+        }
+    }
+
+    private List<ThematiquePlainte> thematiquesOrdonnees() {
+        List<ThematiquePlainte> liste = new ArrayList<>(ThematiquePlainte.listAll());
+        liste.sort(Comparator.comparingInt((ThematiquePlainte t) -> t.ordre)
+                .thenComparingLong(t -> t.id == null ? 0L : t.id));
+        return liste;
+    }
+
+    @Path("/thematiques")
+    @GET
+    @Produces(MediaType.APPLICATION_JSON)
+    @Transactional
+    public List<String> getThematiques() {
+        assurerThematiquesParDefaut();
+        List<String> result = new ArrayList<>();
+        for (ThematiquePlainte thematique : thematiquesOrdonnees()) {
+            result.add(thematique.libelle);
+        }
+        return result;
+    }
+
+    @Path("/thematiques")
+    @POST
+    @Consumes(MediaType.APPLICATION_JSON)
+    @Produces(MediaType.APPLICATION_JSON)
+    @Transactional
+    public Response ajouterThematique(Map<String, Object> payload) {
+        assurerThematiquesParDefaut();
+        String libelle = txt(payload.get("libelle"));
+        if (libelle.isEmpty()) {
+            return Response.status(Response.Status.BAD_REQUEST)
+                    .entity(Map.of("error", "Le libellé de la thématique est obligatoire."))
+                    .build();
+        }
+        String normalise = normaliserLibelle(libelle);
+        List<ThematiquePlainte> existantes = thematiquesOrdonnees();
+        int ordreMax = -1;
+        for (ThematiquePlainte existante : existantes) {
+            if (normaliserLibelle(existante.libelle).equals(normalise)) {
+                return Response.status(Response.Status.CONFLICT)
+                        .entity(Map.of("error", "Cette thématique existe déjà."))
+                        .build();
+            }
+            ordreMax = Math.max(ordreMax, existante.ordre);
+        }
+        ThematiquePlainte nouvelle = new ThematiquePlainte(libelle, ordreMax + 1);
+        nouvelle.persist();
+        Map<String, Object> reponse = new HashMap<>();
+        reponse.put("id", nouvelle.id);
+        reponse.put("libelle", nouvelle.libelle);
+        reponse.put("ordre", nouvelle.ordre);
+        reponse.put("index", nouvelle.ordre);
+        return Response.status(Response.Status.CREATED).entity(reponse).build();
     }
 
     private static void journaliser(Plainte plainte, String action, int statutAvant,
@@ -241,6 +326,14 @@ public class PlainteControlleur {
         }
         int statutAvant = plainte.id_statut;
         int statut = nb(payload.get("statut"), statutAvant);
+        int role = nb(payload.get("role"), 0);
+        if (role == 2 && statut == 2) {
+            return Response.status(Response.Status.FORBIDDEN)
+                    .entity(Map.of(
+                            "error",
+                            "Le profil MGP orientation ne peut pas traiter une plainte."))
+                    .build();
+        }
         plainte.id_statut = statut;
         String action = txt(payload.get("action"));
         if (action.isEmpty()) {
@@ -248,7 +341,6 @@ public class PlainteControlleur {
         }
         String auteur = txt(payload.get("auteur"));
         String matricule = txt(payload.get("matricule"));
-        int role = nb(payload.get("role"), 0);
         String note = txt(payload.get("note"));
         journaliser(plainte, action, statutAvant, auteur, matricule, role, note);
         if (!note.isEmpty()) {
@@ -308,6 +400,14 @@ public class PlainteControlleur {
         plainte1.province_education = plainte.province_education;
         plainte1.latitude = plainte.latitude;
         plainte1.longitude = plainte.longitude;
+        plainte1.demandeurType = plainte.demandeurType;
+        // fallback for old clients: champ absent = null, ne pas ecraser inutilement
+        if (plainte.demandeurType == null) plainte1.demandeurType = null;
+        plainte1.assistantNom = plainte.assistantNom;
+        plainte1.assistantPostnom = plainte.assistantPostnom;
+        plainte1.assistantPrenom = plainte.assistantPrenom;
+        plainte1.assistantTelephone = plainte.assistantTelephone;
+        plainte1.assistantAffinite = plainte.assistantAffinite;
         //
         if (statutAvant != plainte1.id_statut) {
             // Kept for compatibility when the old PUT endpoint is used.

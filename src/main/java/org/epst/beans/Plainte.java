@@ -68,6 +68,26 @@ public class Plainte extends PanacheEntity {
     // Géolocalisation (récupérée avec l'accord de l'utilisateur)
     public double latitude;
     public double longitude;
+    // Informations sur la personne qui depose la plainte
+    public String demandeurType;
+    public String assistantNom;
+    public String assistantPostnom;
+    public String assistantPrenom;
+    public String assistantTelephone;
+    public String assistantAffinite;
+
+    public String getDemandeurType() { return demandeurType; }
+    public void setDemandeurType(String demandeurType) { this.demandeurType = demandeurType; }
+    public String getAssistantNom() { return assistantNom; }
+    public void setAssistantNom(String assistantNom) { this.assistantNom = assistantNom; }
+    public String getAssistantPostnom() { return assistantPostnom; }
+    public void setAssistantPostnom(String assistantPostnom) { this.assistantPostnom = assistantPostnom; }
+    public String getAssistantPrenom() { return assistantPrenom; }
+    public void setAssistantPrenom(String assistantPrenom) { this.assistantPrenom = assistantPrenom; }
+    public String getAssistantTelephone() { return assistantTelephone; }
+    public void setAssistantTelephone(String assistantTelephone) { this.assistantTelephone = assistantTelephone; }
+    public String getAssistantAffinite() { return assistantAffinite; }
+    public void setAssistantAffinite(String assistantAffinite) { this.assistantAffinite = assistantAffinite; }
 
     // Getters
     public String getEnvoyeur() {

@@ -5,7 +5,10 @@ import java.io.IOException;
 import java.io.Reader;
 import java.io.StringReader;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Random;
 
 import com.mailjet.client.ClientOptions;
@@ -25,10 +28,12 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.epst.models.PieceJointe;
 import org.epst.models.palmares.Palmares;
 import org.epst.models.palmares.PalmaresMetier;
+import org.eclipse.microprofile.config.inject.ConfigProperty;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
 import jakarta.inject.Inject;
+import jakarta.persistence.EntityManager;
 import jakarta.transaction.*;
 import jakarta.ws.rs.Consumes;
 import jakarta.ws.rs.GET;
@@ -49,45 +54,114 @@ public class PiecejointeControlleur {
     //
     @Inject
     TransactionManager tm;
-    
+
+    @Inject
+    EntityManager em;
+
+    @ConfigProperty(
+            name = "app.public.base-url",
+            defaultValue = "https://educ-app-serveur-43d00822f87c.herokuapp.com")
+    String publicBaseUrl;
+
+    private String baseUrl() {
+        String base = publicBaseUrl == null ? "" : publicBaseUrl.trim();
+        while (base.endsWith("/")) {
+            base = base.substring(0, base.length() - 1);
+        }
+        return base;
+    }
+
+    private String mediaTypeFor(String type) {
+        String t = type == null ? "" : type.trim().toLowerCase();
+        switch (t) {
+            case "jpg":
+            case "jpeg":
+                return "image/jpeg";
+            case "png":
+                return "image/png";
+            case "gif":
+                return "image/gif";
+            case "webp":
+                return "image/webp";
+            case "bmp":
+                return "image/bmp";
+            case "svg":
+                return "image/svg+xml";
+            case "pdf":
+                return "application/pdf";
+            case "mp4":
+                return "video/mp4";
+            case "webm":
+                return "video/webm";
+            case "mov":
+                return "video/quicktime";
+            case "mp3":
+                return "audio/mpeg";
+            case "wav":
+                return "audio/wav";
+            default:
+                return MediaType.APPLICATION_OCTET_STREAM;
+        }
+    }
+
+    /**
+     * Retourne uniquement les metadonnees des pieces jointes.
+     * Le contenu binaire n'est jamais serialise en JSON : il est expose via une URL
+     * (GET /piecejointe/{id}.{type}) pour eviter les reponses trop lourdes.
+     */
     @Path("/all/{piecejointe_id}")
     @GET()
     @Produces(MediaType.APPLICATION_JSON)
-    public List<PieceJointe> getAllPiecejointe(@PathParam("piecejointe_id") Long piecejointe_id) {
-        //
-        List<PieceJointe> listeU = PieceJointe.list("piecejointe_id",piecejointe_id);
-
-        return listeU;//Arrays.asList(todo,todo2);
+    public List<Map<String, Object>> getAllPiecejointe(@PathParam("piecejointe_id") Long piecejointe_id) {
+        List<Map<String, Object>> result = new ArrayList<>();
+        if (piecejointe_id == null) {
+            return result;
+        }
+        List<?> rows = em.createQuery(
+                "select p.id, p.piecejointe_id, p.type from PieceJointe p"
+                        + " where p.piecejointe_id = ?1 order by p.id")
+                .setParameter(1, piecejointe_id)
+                .getResultList();
+        for (Object row : rows) {
+            if (!(row instanceof Object[])) continue;
+            Object[] values = (Object[]) row;
+            Long id = values[0] == null ? null : ((Number) values[0]).longValue();
+            String type = values[2] == null ? "" : values[2].toString().trim();
+            String extension = type.isEmpty() ? "bin" : type;
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("id", id);
+            item.put("piecejointe_id", values[1]);
+            item.put("type", type);
+            item.put("url", baseUrl() + "/piecejointe/" + id + "." + extension);
+            result.add(item);
+        }
+        return result;
     }
 
     @Path("/{piecejointe_id}")
     @GET()
-    @Produces(MediaType.APPLICATION_OCTET_STREAM)
+    @Produces(MediaType.WILDCARD)
     public Response getPiecejointe(@PathParam("piecejointe_id") String piecejointe_id) {
-        //
         try {
             String[] l = piecejointe_id.split("\\.");
-            System.out.println(l[0]+" valeur:  "+piecejointe_id);
-            Long id = Long.parseLong(l[0]);//
+            Long id = Long.parseLong(l[0]);
             PieceJointe pieceJointe = PieceJointe.findById(id);
-            //byte[] piece = pieceJointe.donne;
-            //
-            //modelPlainte.getPieceJointe(id);
-            //listeU.forEach((u)->{
-            //  System.out.println("Element nom: "+u.nom);
-            //});
-            //
-            //Todo todo = new Todo();
-            //todo.setSummary("Application JSON Todo Summary");
-            //todo.setDescription("Application JSON Todo Description");
-            //
-            //Todo todo2 = new Todo();
-            //todo2.setSummary("Application JSON ");
-            //todo2.setDescription("Application JSON ");
-            return Response.ok(pieceJointe.donne).build();
-        }catch (Exception ex){
-            System.out.println("Erreur du à: "+ex.getMessage());
-            return Response.status(405,"Erreur du à: "+ex.getMessage()).build();
+            if (pieceJointe == null || pieceJointe.donne == null) {
+                return Response.status(Response.Status.NOT_FOUND)
+                        .entity("Piece jointe introuvable")
+                        .build();
+            }
+            String type = pieceJointe.type == null ? "" : pieceJointe.type.trim().toLowerCase();
+            String extension = type.isEmpty() ? "bin" : type;
+            String filename = id + "." + extension;
+            return Response.ok(pieceJointe.donne, mediaTypeFor(type))
+                    .header("Content-Disposition", "inline; filename=\"" + filename + "\"")
+                    .build();
+        } catch (Exception ex) {
+            System.out.println("Erreur piece jointe: " + ex.getMessage());
+            return Response.status(Response.Status.NOT_FOUND)
+                    .entity("Piece jointe introuvable")
+                    .build();
         }
     }
 
@@ -238,7 +312,7 @@ public class PiecejointeControlleur {
                                 //plaintes_eashs@alloecolemgp.cd
                                 .put(Emailv31.Message.SUBJECT, "Violence basée sur le genre")
                                 .put(Emailv31.Message.TEXTPART, "Contenu:\n"+message)
-                                .put(Emailv31.Message.HTMLPART, "<h3>Voici le lien du fichier<br><h4>\""+message+"\"</h4><br><a href=\"https://epst-a4bc31000994.herokuapp.com/piecejointe/"+from+"\">Lire la piece jointe</a>!</h3>")));
+                                .put(Emailv31.Message.HTMLPART, "<h3>Voici le lien du fichier<br><h4>\""+message+"\"</h4><br><a href=\"" + baseUrl() + "/piecejointe/" + from + "\">Lire la piece jointe</a>!</h3>")));
         response = client.post(request);
         System.out.println(response.getStatus());
         System.out.println(response.getData());

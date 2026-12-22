@@ -23,9 +23,12 @@ import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel;
 import jakarta.enterprise.context.ApplicationScoped;
 import org.epst.models.document_scolaire.documents.Document;
 
+import java.awt.Color;
 import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
@@ -114,6 +117,9 @@ public class DocumentTemplateService {
         try {
             String type = safe(document.documenrDemande, "Document");
             String typeNormalise = normaliser(type);
+            if (estNouveauDocument(typeNormalise)) {
+                return genererPdfNouveauDocument(document, typeNormalise, qrBytes);
+            }
             boolean estNonDelivrance = estNonDelivrance(typeNormalise);
             boolean estEquivalence = estEquivalence(typeNormalise);
             boolean estCertification = estCertification(typeNormalise);
@@ -287,6 +293,282 @@ public class DocumentTemplateService {
         }
     }
 
+    private static class ChampDocument {
+        final float x;
+        final float y;
+        final float w;
+        final float h;
+        final String text;
+        final float fontSize;
+        final boolean bold;
+        final int align; // 0 = gauche, 1 = centre, 2 = droite
+
+        ChampDocument(float x, float y, float w, float h, String text,
+                      float fontSize, boolean bold, int align) {
+            this.x = x;
+            this.y = y;
+            this.w = w;
+            this.h = h;
+            this.text = text == null ? "" : text;
+            this.fontSize = fontSize;
+            this.bold = bold;
+            this.align = align;
+        }
+    }
+
+    private String nomFondNouveauDocument(String typeNormalise) {
+        if (estDiplomeAptitude(typeNormalise)) return "doc_dap_fond.jpg";
+        if (estBrevetSpecialisation(typeNormalise)) return "doc_brevet_fond.jpg";
+        return "doc_certificat_fond.jpg";
+    }
+
+    private float[] boitePhotoNouveauDocument(String typeNormalise) {
+        if (estDiplomeAptitude(typeNormalise)) {
+            return new float[]{711f, 595f, 79f, 73f};
+        }
+        if (estBrevetSpecialisation(typeNormalise)) {
+            return new float[]{738f, 614f, 66f, 80f};
+        }
+        return new float[]{736f, 613f, 65f, 80f};
+    }
+
+    private float tailleChamp(ChampDocument c) {
+        float facteur = c.bold ? 0.58f : 0.54f;
+        float max = c.w / Math.max(1f, c.text.length() * facteur);
+        return Math.max(7.5f, Math.min(c.fontSize, max));
+    }
+
+    private byte[] chargerRessource(String nom) {
+        try (InputStream is = Thread.currentThread().getContextClassLoader()
+                .getResourceAsStream("META-INF/resources/" + nom)) {
+            if (is == null) return null;
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buffer = new byte[8192];
+            int lus;
+            while ((lus = is.read(buffer)) > 0) {
+                out.write(buffer, 0, lus);
+            }
+            return out.toByteArray();
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private String sessionDepuisAnnee(Document document) {
+        String annee = safe(document.annee, "");
+        if (annee.contains("-")) {
+            String[] parties = annee.split("-");
+            if (parties.length > 1 && !parties[parties.length - 1].trim().isEmpty()) {
+                return parties[parties.length - 1].trim();
+            }
+        }
+        if (annee.matches("\\d{4}")) return annee;
+        return String.valueOf(LocalDate.now().getYear());
+    }
+
+    private String dateNaissanceCourte(Document document) {
+        return document.dateNaissance == null
+                ? "Non renseignée" : DATE_COURTE.format(document.dateNaissance);
+    }
+
+    private List<ChampDocument> champsNouveauDocument(Document document,
+                                                       String typeNormalise) {
+        List<ChampDocument> champs = new ArrayList<>();
+        String nom = maj(nomComplet(document));
+        String lieu = maj(safe(document.lieuNaissance, "Non renseigné"));
+        String dateN = dateNaissanceCourte(document);
+        String option = maj(optionLabel(document.option));
+        String section = maj(sectionDepuisOption(document.option));
+        String provinceEdu = maj(safe(document.provinceEducationnel,
+                safe(document.provinceEcole, "Non renseignée")));
+        String session = sessionDepuisAnnee(document);
+        String dateDoc = dateValidation(document);
+        String reference = safe(document.reference, String.valueOf(document.id));
+        String anneeCourante = String.valueOf(LocalDate.now().getYear());
+
+        if (estDiplomeAptitude(typeNormalise)) {
+            champs.add(new ChampDocument(346, 405, 535, 20, nom, 12.5f, true, 0));
+            champs.add(new ChampDocument(118, 443, 410, 20, lieu, 12f, true, 0));
+            champs.add(new ChampDocument(546, 443, 290, 20, dateN, 12f, true, 1));
+            champs.add(new ChampDocument(413, 467, 36, 18, session, 13f, true, 1));
+            champs.add(new ChampDocument(179, 552, 245, 19, section, 12f, true, 0));
+            champs.add(new ChampDocument(492, 552, 305, 19, option, 12f, true, 0));
+            champs.add(new ChampDocument(582, 572, 145, 20, dateDoc, 12f, true, 1));
+        } else if (estBrevetSpecialisation(typeNormalise)) {
+            champs.add(new ChampDocument(438, 132, 252, 20, provinceEdu, 13.5f, true, 0));
+            champs.add(new ChampDocument(220, 366, 587, 20, nom, 13.5f, true, 0));
+            champs.add(new ChampDocument(144, 396, 446, 20, lieu, 13.5f, true, 0));
+            champs.add(new ChampDocument(615, 396, 192, 20, dateN, 13.5f, true, 1));
+            champs.add(new ChampDocument(234, 420, 574, 19,
+                    "DIPLÔME D'APTITUDE PROFESSIONNELLE     N° " + reference,
+                    10.5f, true, 0));
+            champs.add(new ChampDocument(503, 452, 297, 19, session, 13.5f, true, 0));
+            champs.add(new ChampDocument(568, 516, 246, 20, option, 12f, true, 0));
+            champs.add(new ChampDocument(434, 583, 345, 21,
+                    "Fait à KINSHASA, le " + dateDoc, 12.5f, true, 0));
+        } else {
+            champs.add(new ChampDocument(644, 166, 150, 22,
+                    "N° " + reference + " / " + anneeCourante, 11.5f, true, 1));
+            champs.add(new ChampDocument(196, 304, 609, 21, nom, 13.5f, true, 0));
+            champs.add(new ChampDocument(120, 334, 446, 21, lieu, 13.5f, true, 0));
+            champs.add(new ChampDocument(590, 334, 212, 21, dateN, 13.5f, true, 1));
+            champs.add(new ChampDocument(304, 621, 390, 22,
+                    "Fait à KINSHASA, le " + dateDoc, 13.5f, true, 0));
+        }
+        return champs;
+    }
+
+    private String pourcentagePosition(float valeur, float total) {
+        return String.format(Locale.US, "%.4f", (valeur / total) * 100f);
+    }
+
+    private String genererHtmlNouveauDocument(Document document,
+                                              String typeNormalise,
+                                              String publicUrl,
+                                              String qrUrl,
+                                              String baseAssets) {
+        final float largeurPage = 885f;
+        final float hauteurPage = 800f;
+        String fond = nomFondNouveauDocument(typeNormalise);
+        String titre = esc(titrePour(
+                safe(document.documenrDemande, "Document"), typeNormalise));
+        StringBuilder champsHtml = new StringBuilder();
+        for (ChampDocument c : champsNouveauDocument(document, typeNormalise)) {
+            float taille = tailleChamp(c);
+            String justify = c.align == 1 ? "center" : c.align == 2 ? "flex-end" : "flex-start";
+            String textAlign = c.align == 1 ? "center" : c.align == 2 ? "right" : "left";
+            champsHtml.append("<div class=\"champ\" style=\"")
+                    .append("left:").append(pourcentagePosition(c.x, largeurPage)).append("%;")
+                    .append("top:").append(pourcentagePosition(c.y, hauteurPage)).append("%;")
+                    .append("width:").append(pourcentagePosition(c.w, largeurPage)).append("%;")
+                    .append("height:").append(pourcentagePosition(c.h, hauteurPage)).append("%;")
+                    .append("font-size:").append(String.format(Locale.US, "%.2f", taille)).append("pt;")
+                    .append("justify-content:").append(justify).append(";")
+                    .append("text-align:").append(textAlign).append(";\">")
+                    .append(esc(c.text))
+                    .append("</div>");
+        }
+        String qrHtml = "";
+        if (estDiplomeAptitude(typeNormalise) && qrUrl != null && !qrUrl.trim().isEmpty()) {
+            qrHtml = "<img class=\"qr\" src=\"" + esc(qrUrl) + "\" alt=\"QR code de vérification\" style=\""
+                    + "left:" + pourcentagePosition(76, largeurPage) + "%;"
+                    + "top:" + pourcentagePosition(584, hauteurPage) + "%;"
+                    + "width:" + pourcentagePosition(82, largeurPage) + "%;"
+                    + "height:" + pourcentagePosition(82, hauteurPage) + "%;\">";
+        }
+        String photoHtml = "";
+        if (document.photo != null && document.photo.length > 0
+                && publicUrl != null && !publicUrl.trim().isEmpty()) {
+            float[] boite = boitePhotoNouveauDocument(typeNormalise);
+            photoHtml = "<img class=\"photo\" src=\"" + esc(publicUrl) + "/photo\" alt=\"Photo\" style=\""
+                    + "left:" + pourcentagePosition(boite[0], largeurPage) + "%;"
+                    + "top:" + pourcentagePosition(boite[1], hauteurPage) + "%;"
+                    + "width:" + pourcentagePosition(boite[2], largeurPage) + "%;"
+                    + "height:" + pourcentagePosition(boite[3], hauteurPage) + "%;\">";
+        }
+        String pdfUrl = esc(publicUrl) + "/pdf";
+        return "<!DOCTYPE html><html lang=\"fr\"><head><meta charset=\"UTF-8\">"
+                + "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
+                + "<title>" + titre + "</title>"
+                + "<style>"
+                + "*{box-sizing:border-box;}"
+                + "@page{size:885pt 800pt;margin:0;}"
+                + "body{margin:0;background:#eef2f7;"
+                + "font-family:'Book Antiqua','Palatino Linotype',Georgia,serif;}"
+                + ".toolbar{position:sticky;top:0;display:flex;gap:10px;justify-content:center;"
+                + "align-items:center;padding:12px;background:#0d47a1;color:#fff;"
+                + "font-family:Arial,sans-serif;z-index:10;}"
+                + ".toolbar button{border:0;border-radius:8px;padding:10px 18px;background:#fff;"
+                + "color:#0d47a1;font-weight:700;cursor:pointer;font-size:14px;}"
+                + ".sheet{position:relative;width:885pt;height:800pt;margin:24px auto;"
+                + "background:#fff;overflow:hidden;box-shadow:0 10px 30px rgba(0,0,0,.15);}"
+                + ".fond{position:absolute;left:0;top:0;width:100%;height:100%;object-fit:fill;}"
+                + ".champ{position:absolute;display:flex;align-items:center;background:#fff;"
+                + "color:#000;font-weight:700;line-height:1;white-space:nowrap;overflow:hidden;"
+                + "text-transform:uppercase;padding:0 1.5pt;}"
+                + ".qr{position:absolute;display:block;background:#fff;}"
+                + ".photo{position:absolute;display:block;background:#fff;object-fit:contain;}"
+                + "@media print{body{background:#fff;}.toolbar{display:none!important;}"
+                + ".sheet{width:885pt;height:800pt;margin:0;box-shadow:none;}}"
+                + "</style></head><body>"
+                + "<div class=\"toolbar\"><button onclick=\"window.print()\">Imprimer</button>"
+                + "<button onclick=\"window.location.href='" + pdfUrl + "'\">Télécharger le PDF</button></div>"
+                + "<div class=\"sheet\">"
+                + "<img class=\"fond\" src=\"" + esc(baseAssets + "/" + fond) + "\" alt=\"Fond officiel\">"
+                + photoHtml
+                + champsHtml
+                + qrHtml
+                + "</div>"
+                + "<script>if(new URLSearchParams(location.search).get('print')==='1'){"
+                + "window.addEventListener('load',function(){setTimeout(function(){window.print();},450);});}"
+                + "</script></body></html>";
+    }
+
+    private byte[] genererPdfNouveauDocument(Document document,
+                                             String typeNormalise,
+                                             byte[] qrBytes) {
+        try {
+            String fond = nomFondNouveauDocument(typeNormalise);
+            byte[] fondBytes = chargerRessource(fond);
+            Rectangle pageSize = new Rectangle(885f, 800f);
+            ByteArrayOutputStream output = new ByteArrayOutputStream();
+            com.lowagie.text.Document pdf =
+                    new com.lowagie.text.Document(pageSize, 0, 0, 0, 0);
+            PdfWriter writer = PdfWriter.getInstance(pdf, output);
+            pdf.open();
+            PdfContentByte cb = writer.getDirectContent();
+            float pageH = pageSize.getHeight();
+            if (fondBytes != null) {
+                Image fondImage = Image.getInstance(fondBytes);
+                fondImage.scaleAbsolute(pageSize.getWidth(), pageH);
+                fondImage.setAbsolutePosition(0, 0);
+                cb.addImage(fondImage);
+            }
+            if (document.photo != null && document.photo.length > 0) {
+                float[] boite = boitePhotoNouveauDocument(typeNormalise);
+                try {
+                    Image photo = Image.getInstance(document.photo);
+                    photo.scaleToFit(boite[2], boite[3]);
+                    float px = boite[0] + (boite[2] - photo.getScaledWidth()) / 2f;
+                    float py = pageH - boite[1] - boite[3]
+                            + (boite[3] - photo.getScaledHeight()) / 2f;
+                    photo.setAbsolutePosition(px, py);
+                    cb.addImage(photo);
+                } catch (Exception ignored) {
+                    // Photo illisible : le cadre reste vide.
+                }
+            }
+            for (ChampDocument c : champsNouveauDocument(document, typeNormalise)) {
+                cb.saveState();
+                cb.setColorFill(Color.WHITE);
+                cb.rectangle(c.x, pageH - c.y - c.h, c.w, c.h);
+                cb.fill();
+                cb.restoreState();
+                float taille = tailleChamp(c);
+                Font font = new Font(Font.TIMES_ROMAN, taille,
+                        c.bold ? Font.BOLD : Font.NORMAL);
+                int alignment = c.align == 1 ? Element.ALIGN_CENTER
+                        : c.align == 2 ? Element.ALIGN_RIGHT : Element.ALIGN_LEFT;
+                float xTexte = c.align == 1 ? c.x + c.w / 2f
+                        : c.align == 2 ? c.x + c.w - 1.5f : c.x + 1.5f;
+                float yBaseline = pageH - c.y - c.h / 2f - taille * 0.33f;
+                ColumnText.showTextAligned(cb, alignment,
+                        new Paragraph(c.text, font), xTexte, yBaseline, 0);
+            }
+            if (estDiplomeAptitude(typeNormalise)
+                    && qrBytes != null && qrBytes.length > 0) {
+                Image qr = Image.getInstance(qrBytes);
+                qr.scaleAbsolute(82, 82);
+                qr.setAbsolutePosition(76, pageH - 584 - 82);
+                cb.addImage(qr);
+            }
+            pdf.close();
+            return output.toByteArray();
+        } catch (Exception e) {
+            throw new IllegalStateException("Impossible de générer le PDF", e);
+        }
+    }
+
     public String pageAttente(Document document) {
         String titre = document == null
                 ? "Document introuvable"
@@ -312,6 +594,15 @@ public class DocumentTemplateService {
                               String logoUrl, String cachetUrl, String signatureUrl) {
         String type = safe(document.documenrDemande, "Document");
         String typeNormalise = normaliser(type);
+        if (estNouveauDocument(typeNormalise)) {
+            String suffixeLogo = "/logo_inspection_generale.png";
+            String baseAssets = "";
+            if (logoUrl != null && logoUrl.endsWith(suffixeLogo)) {
+                baseAssets = logoUrl.substring(0, logoUrl.length() - suffixeLogo.length());
+            }
+            return genererHtmlNouveauDocument(
+                    document, typeNormalise, publicUrl, qrUrl, baseAssets);
+        }
         boolean estNonDelivrance = estNonDelivrance(typeNormalise);
         boolean estEquivalence = estEquivalence(typeNormalise);
         boolean estCertification = estCertification(typeNormalise);
@@ -600,6 +891,25 @@ public class DocumentTemplateService {
                 || typeNormalise.contains("a qui de droit");
     }
 
+    private boolean estDiplomeAptitude(String typeNormalise) {
+        return typeNormalise.contains("diplome d'aptitude");
+    }
+
+    private boolean estBrevetSpecialisation(String typeNormalise) {
+        return typeNormalise.contains("brevet de specialisation");
+    }
+
+    private boolean estCertificatAptitudeEnseignement(String typeNormalise) {
+        return typeNormalise.contains("certificat d'aptitude")
+                && typeNormalise.contains("enseignement");
+    }
+
+    private boolean estNouveauDocument(String typeNormalise) {
+        return estDiplomeAptitude(typeNormalise)
+                || estBrevetSpecialisation(typeNormalise)
+                || estCertificatAptitudeEnseignement(typeNormalise);
+    }
+
     private String titrePour(String type, String typeNormalise) {
         if (estCertification(typeNormalise)) {
             return "CERTIFICATION DE RÉUSSITE À L'EXAMEN D'ÉTAT";
@@ -612,6 +922,16 @@ public class DocumentTemplateService {
         }
         if (estAQuiDeDroit(typeNormalise)) {
             return "A QUI DE DROIT";
+        }
+        if (estDiplomeAptitude(typeNormalise)) {
+            return "DIPLÔME D'APTITUDE PROFESSIONNELLE";
+        }
+        if (estBrevetSpecialisation(typeNormalise)) {
+            return "BREVET DE SPÉCIALISATION PROFESSIONNELLE ET PÉDAGOGIQUE";
+        }
+        if (estCertificatAptitudeEnseignement(typeNormalise)) {
+            return "CERTIFICAT D'APTITUDE PROFESSIONNELLE EN ENSEIGNEMENT "
+                    + "DES SIX PREMIÈRES ANNÉES DE L'ÉDUCATION DE BASE";
         }
         return type.toUpperCase(Locale.FRENCH);
     }
