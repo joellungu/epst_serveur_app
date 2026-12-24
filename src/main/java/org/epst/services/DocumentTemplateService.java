@@ -319,6 +319,7 @@ public class DocumentTemplateService {
     private String nomFondNouveauDocument(String typeNormalise) {
         if (estDiplomeAptitude(typeNormalise)) return "doc_dap_fond.jpg";
         if (estBrevetSpecialisation(typeNormalise)) return "doc_brevet_fond.jpg";
+        if (estCertificatEtudePrimaire(typeNormalise)) return "doc_cepe_fond.jpg";
         return "doc_certificat_fond.jpg";
     }
 
@@ -329,13 +330,26 @@ public class DocumentTemplateService {
         if (estBrevetSpecialisation(typeNormalise)) {
             return new float[]{738f, 614f, 66f, 80f};
         }
+        if (estCertificatEtudePrimaire(typeNormalise)) {
+            return new float[]{0f, 0f, 0f, 0f};
+        }
         return new float[]{736f, 613f, 65f, 80f};
+    }
+
+    private boolean aPhotoNouveauDocument(String typeNormalise) {
+        // Le CEPE ne comporte pas d'emplacement photo : le cadre jaune est
+        // réservé au sceau du pool d'inspection.
+        return !estCertificatEtudePrimaire(typeNormalise);
     }
 
     private float[] boiteQrNouveauDocument(String typeNormalise) {
         // Le DAP dispose d'un emplacement QR prévu dans sa maquette.
         if (estDiplomeAptitude(typeNormalise)) {
             return new float[]{76f, 584f, 82f};
+        }
+        if (estCertificatEtudePrimaire(typeNormalise)) {
+            // Le QR code est placé dans le cadre blanc prévu pour le sceau.
+            return new float[]{772f, 625.5f, 56f};
         }
         // Les deux autres fonds ont été cadrés sans la souche de gauche.
         // Leur QR est placé dans la marge basse, hors des champs du titre.
@@ -396,6 +410,10 @@ public class DocumentTemplateService {
         String reference = safe(document.reference, String.valueOf(document.id));
         String anneeCourante = String.valueOf(LocalDate.now().getYear());
 
+        if (estCertificatEtudePrimaire(typeNormalise)) {
+            return champsCertificatEtudePrimaire(document);
+        }
+
         if (estDiplomeAptitude(typeNormalise)) {
             champs.add(new ChampDocument(346, 405, 535, 20, nom, 12.5f, true, 0));
             champs.add(new ChampDocument(118, 443, 410, 20, lieu, 12f, true, 0));
@@ -426,6 +444,189 @@ public class DocumentTemplateService {
                     "Fait à KINSHASA, le " + dateDoc, 13.5f, true, 0));
         }
         return champs;
+    }
+
+    private List<ChampDocument> champsCertificatEtudePrimaire(Document document) {
+        List<ChampDocument> champs = new ArrayList<>();
+        String nom = maj(nomComplet(document));
+        String lieu = maj(safe(document.lieuNaissance, "Non renseigné"));
+        String provinceEdu = maj(safe(document.provinceEducationnel,
+                safe(document.provinceEcole, "Non renseignée")));
+
+        champs.add(new ChampDocument(441.6f, 111.9f, 258.8f, 21.3f,
+                provinceEdu, 12.8f, true, 0));
+        champs.add(new ChampDocument(213.9f, 395.1f, 525.6f, 21.3f,
+                nom, 13.5f, true, 0));
+
+        String sexe = codeSexe(document);
+        if ("M".equals(sexe)) {
+            champs.add(new ChampDocument(810.5f, 387.9f, 21.2f, 17.1f,
+                    "X", 12.5f, true, 1));
+        } else if ("F".equals(sexe)) {
+            champs.add(new ChampDocument(810.5f, 407.0f, 21.2f, 17.6f,
+                    "X", 12.5f, true, 1));
+        }
+
+        champs.add(new ChampDocument(134.7f, 435.0f, 467.3f, 21.2f,
+                lieu, 13.5f, true, 0));
+
+        if (document.dateNaissance != null) {
+            String jour = String.format("%02d", document.dateNaissance.getDayOfMonth());
+            String mois = String.format("%02d", document.dateNaissance.getMonthValue());
+            String annee = String.format("%04d", document.dateNaissance.getYear());
+            ajouterCases(champs, 436.1f, 20.8f, 14.5f,
+                    new float[]{632.3f, 655.1f}, new float[]{20.4f, 20.5f}, jour);
+            ajouterCases(champs, 436.1f, 20.8f, 14.5f,
+                    new float[]{686.3f, 709.1f}, new float[]{20.4f, 20.4f}, mois);
+            ajouterCases(champs, 436.1f, 20.8f, 14.5f,
+                    new float[]{743.0f, 765.8f, 789.1f, 811.9f},
+                    new float[]{20.4f, 20.5f, 20.4f, 20.4f}, annee);
+        }
+
+        String session = chiffresSession(document);
+        if (session.length() == 4) {
+            ajouterCases(champs, 474.6f, 20.8f, 15f,
+                    new float[]{741.6f, 764.5f, 787.8f, 810.6f},
+                    new float[]{20.5f, 20.4f, 20.4f, 20.4f}, session);
+        }
+
+        Integer pourcentage = pourcentageEntier(document);
+        if (pourcentage != null && pourcentage >= 0 && pourcentage <= 100) {
+            String lettres = nombreEnLettres(pourcentage);
+            if (!lettres.isEmpty()) {
+                champs.add(new ChampDocument(232.4f, 507.9f, 346.9f, 21.3f,
+                        lettres, 13f, true, 1));
+            }
+            if (pourcentage < 10) {
+                champs.add(new ChampDocument(788.4f, 510.5f, 20.4f, 17.8f,
+                        String.valueOf(pourcentage), 14f, true, 1));
+            } else if (pourcentage < 100) {
+                champs.add(new ChampDocument(765.5f, 510.5f, 20.5f, 17.8f,
+                        String.valueOf(pourcentage / 10), 14f, true, 1));
+                champs.add(new ChampDocument(788.4f, 510.5f, 20.4f, 17.8f,
+                        String.valueOf(pourcentage % 10), 14f, true, 1));
+            } else {
+                champs.add(new ChampDocument(765.5f, 510.5f, 43.3f, 17.8f,
+                        "100", 11.5f, true, 1));
+            }
+        }
+
+        LocalDate dateDoc = datePourCases(document);
+        champs.add(new ChampDocument(479.5f, 577.2f, 135.2f, 20.0f,
+                "KINSHASA", 12.5f, true, 1));
+        champs.add(new ChampDocument(632.9f, 578.0f, 38.6f, 18.4f,
+                String.format("%02d", dateDoc.getDayOfMonth()), 12.5f, true, 1));
+        champs.add(new ChampDocument(681.9f, 578.0f, 38.4f, 18.4f,
+                String.format("%02d", dateDoc.getMonthValue()), 12.5f, true, 1));
+        champs.add(new ChampDocument(747.2f, 578.0f, 35.5f, 18.4f,
+                String.format("%02d", dateDoc.getYear() % 100), 12.5f, true, 1));
+        return champs;
+    }
+
+    private void ajouterCases(List<ChampDocument> champs, float y, float h,
+                              float fontSize, float[] xs, float[] ws, String valeur) {
+        if (valeur == null) return;
+        for (int i = 0; i < valeur.length() && i < xs.length; i++) {
+            champs.add(new ChampDocument(xs[i], y, ws[i], h,
+                    String.valueOf(valeur.charAt(i)), fontSize, true, 1));
+        }
+    }
+
+    private String codeSexe(Document document) {
+        String sexe = normaliser(document.sexe);
+        if (sexe.isEmpty()) return "";
+        if (sexe.contains("femme") || sexe.contains("feminin")
+                || sexe.equals("f")) return "F";
+        if (sexe.contains("homme") || sexe.contains("masculin")
+                || sexe.equals("m")) return "M";
+        return "";
+    }
+
+    private String chiffresSession(Document document) {
+        String session = sessionDepuisAnnee(document).replaceAll("\\D", "");
+        if (session.length() >= 4) return session.substring(session.length() - 4);
+        while (session.length() < 4) session = "0" + session;
+        return session;
+    }
+
+    private LocalDate datePourCases(Document document) {
+        String raw = dateValidation(document);
+        if (raw != null) {
+            java.util.regex.Matcher jourMois = java.util.regex.Pattern
+                    .compile("(\\d{1,2})/(\\d{1,2})/(\\d{4})").matcher(raw);
+            if (jourMois.find()) {
+                try {
+                    return LocalDate.of(Integer.parseInt(jourMois.group(3)),
+                            Integer.parseInt(jourMois.group(2)),
+                            Integer.parseInt(jourMois.group(1)));
+                } catch (Exception ignored) {
+                    // Format invalide : on essaie le format ISO puis la date du jour.
+                }
+            }
+            java.util.regex.Matcher iso = java.util.regex.Pattern
+                    .compile("(\\d{4})-(\\d{2})-(\\d{2})").matcher(raw);
+            if (iso.find()) {
+                try {
+                    return LocalDate.of(Integer.parseInt(iso.group(1)),
+                            Integer.parseInt(iso.group(2)),
+                            Integer.parseInt(iso.group(3)));
+                } catch (Exception ignored) {
+                    // Date impossible : retour à la date du jour.
+                }
+            }
+        }
+        return LocalDate.now();
+    }
+
+    private Integer pourcentageEntier(Document document) {
+        String value = safe(document.resultatPourcentage, "").trim();
+        if (value.isEmpty() && document.resultatChamps != null) {
+            for (Map.Entry<String, String> entry : document.resultatChamps.entrySet()) {
+                String label = normaliser(entry.getKey());
+                if (label.contains("pourcentage") || label.equals("total")) {
+                    value = safe(entry.getValue(), "").trim();
+                    if (!value.isEmpty()) break;
+                }
+            }
+        }
+        if (value.isEmpty()) return null;
+        value = value.replace("%", "").replace(",", ".").trim();
+        java.util.regex.Matcher matcher = java.util.regex.Pattern
+                .compile("-?\\d+(?:\\.\\d+)?").matcher(value);
+        if (!matcher.find()) return null;
+        try {
+            double nombre = Double.parseDouble(matcher.group());
+            if (Double.isNaN(nombre) || Double.isInfinite(nombre)) return null;
+            return (int) Math.round(nombre);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private String nombreEnLettres(int nombre) {
+        if (nombre < 0 || nombre > 100) return "";
+        String[] unites = {"zero", "un", "deux", "trois", "quatre", "cinq",
+                "six", "sept", "huit", "neuf", "dix", "onze", "douze",
+                "treize", "quatorze", "quinze", "seize", "dix-sept",
+                "dix-huit", "dix-neuf"};
+        String[] dizaines = {"", "", "vingt", "trente", "quarante",
+                "cinquante", "soixante", "", "quatre-vingt", ""};
+        if (nombre <= 19) return maj(unites[nombre]);
+        if (nombre == 100) return "CENT";
+        if (nombre < 70) {
+            int dizaine = nombre / 10;
+            int unite = nombre % 10;
+            if (unite == 0) return maj(dizaines[dizaine]);
+            if (unite == 1) return maj(dizaines[dizaine] + " et un");
+            return maj(dizaines[dizaine] + "-" + unites[unite]);
+        }
+        if (nombre < 80) {
+            int reste = nombre - 60;
+            if (reste == 11) return "SOIXANTE ET ONZE";
+            return maj("soixante-" + unites[reste]);
+        }
+        if (nombre == 80) return "QUATRE-VINGTS";
+        return maj("quatre-vingt-" + unites[nombre - 80]);
     }
 
     private String pourcentagePosition(float valeur, float total) {
@@ -468,7 +669,8 @@ public class DocumentTemplateService {
                     + "height:" + pourcentagePosition(boiteQr[2], hauteurPage) + "%;\">";
         }
         String photoHtml = "";
-        if (document.photo != null && document.photo.length > 0
+        if (aPhotoNouveauDocument(typeNormalise)
+                && document.photo != null && document.photo.length > 0
                 && publicUrl != null && !publicUrl.trim().isEmpty()) {
             float[] boite = boitePhotoNouveauDocument(typeNormalise);
             photoHtml = "<img class=\"photo\" src=\"" + esc(publicUrl) + "/photo\" alt=\"Photo\" style=\""
@@ -535,7 +737,8 @@ public class DocumentTemplateService {
                 fondImage.setAbsolutePosition(0, 0);
                 cb.addImage(fondImage);
             }
-            if (document.photo != null && document.photo.length > 0) {
+            if (aPhotoNouveauDocument(typeNormalise)
+                    && document.photo != null && document.photo.length > 0) {
                 float[] boite = boitePhotoNouveauDocument(typeNormalise);
                 try {
                     Image photo = Image.getInstance(document.photo);
@@ -948,10 +1151,22 @@ public class DocumentTemplateService {
                 && typeNormalise.contains("enseignement");
     }
 
+    private boolean estCertificatEtudePrimaire(String typeNormalise) {
+        if (typeNormalise == null) return false;
+        String type = typeNormalise.replace('’', '\'');
+        return type.contains("certificat d'etude primaire")
+                || type.contains("certificat d etude primaire")
+                || type.contains("certificat de fin d'etudes primaires")
+                || type.contains("certificat de fin d etudes primaires")
+                || type.contains("cepe")
+                || type.contains("enafep");
+    }
+
     private boolean estNouveauDocument(String typeNormalise) {
         return estDiplomeAptitude(typeNormalise)
                 || estBrevetSpecialisation(typeNormalise)
-                || estCertificatAptitudeEnseignement(typeNormalise);
+                || estCertificatAptitudeEnseignement(typeNormalise)
+                || estCertificatEtudePrimaire(typeNormalise);
     }
 
     private String titrePour(String type, String typeNormalise) {
@@ -976,6 +1191,9 @@ public class DocumentTemplateService {
         if (estCertificatAptitudeEnseignement(typeNormalise)) {
             return "CERTIFICAT D'APTITUDE PROFESSIONNELLE EN ENSEIGNEMENT "
                     + "DES SIX PREMIÈRES ANNÉES DE L'ÉDUCATION DE BASE";
+        }
+        if (estCertificatEtudePrimaire(typeNormalise)) {
+            return "CERTIFICAT DE FIN D'ÉTUDES PRIMAIRES";
         }
         return type.toUpperCase(Locale.FRENCH);
     }

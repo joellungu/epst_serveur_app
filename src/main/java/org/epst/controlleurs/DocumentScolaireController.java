@@ -211,6 +211,14 @@ public class DocumentScolaireController {
         return doc;
     }
 
+    private void enrichirResultat(Document document, Map<String, Object> doc) {
+        if (!Boolean.TRUE.equals(doc.get("resultatValide"))) return;
+        resultatService.chargerDansDocument(document);
+        doc.put("resultatPourcentage", document.resultatPourcentage);
+        doc.put("resultatMention", document.resultatMention);
+        doc.put("resultatChamps", document.resultatChamps);
+    }
+
     private List<HashMap<String, Object>> historiqueList(Long documentId) {
         List<DocumentHistorique> items = DocumentHistorique.list("documentId", documentId);
         items.sort(Comparator.comparing(h -> h.id == null ? 0L : h.id));
@@ -514,8 +522,10 @@ public class DocumentScolaireController {
                     .entity(Map.of("error", "Demande introuvable"))
                     .build();
         }
+        HashMap<String, Object> documentInfo = documentMap(document);
+        enrichirResultat(document, documentInfo);
         Map<String, Object> dossier = new HashMap<>();
-        dossier.put("document", documentMap(document));
+        dossier.put("document", documentInfo);
         dossier.put("historique", historiqueList(id));
         dossier.put("resultatValidation", resultatService.validationCourante(id));
         return Response.ok(dossier).build();
@@ -647,8 +657,10 @@ public class DocumentScolaireController {
         ajouterHistorique(document.id, actionPourStatut(status), status,
                 ancienStatut, raison, admin, matricule);
 
+        HashMap<String, Object> documentInfo = documentMap(document);
+        enrichirResultat(document, documentInfo);
         Map<String, Object> result = new HashMap<>();
-        result.put("document", documentMap(document));
+        result.put("document", documentInfo);
         result.put("historique", historiqueList(document.id));
         return Response.ok(result).build();
     }
