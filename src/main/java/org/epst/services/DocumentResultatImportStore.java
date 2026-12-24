@@ -27,7 +27,7 @@ public class DocumentResultatImportStore {
     @Transactional
     public DocumentResultatImport creer(String typeDocument, String annee,
                                         String nomFichier, String contentType,
-                                        String acteur) {
+                                        String acteur, String empreinteSha256) {
         DocumentResultatImport item = new DocumentResultatImport();
         item.typeDocument = typeDocument;
         item.anneeScolaire = annee;
@@ -35,9 +35,40 @@ public class DocumentResultatImportStore {
         item.contentType = contentType;
         item.objetS3 = "pending";
         item.importePar = acteur;
+        item.empreinteSha256 = blank(empreinteSha256)
+                ? null : empreinteSha256.trim().toLowerCase(Locale.ROOT);
         item.statut = "UPLOAD";
         item.persist();
         return item;
+    }
+
+    @Transactional
+    public DocumentResultatImport trouverDoublonEmpreinte(
+            String typeDocument, String anneeScolaire, String empreinte) {
+        return trouverDoublonEmpreinte(
+                typeDocument, anneeScolaire, empreinte, null);
+    }
+
+    private DocumentResultatImport trouverDoublonEmpreinte(
+            String typeDocument, String anneeScolaire,
+            String empreinte, Long idExclu) {
+        if (blank(empreinte)) return null;
+        String hash = empreinte.trim().toLowerCase(Locale.ROOT);
+        LocalDateTime seuilUpload = LocalDateTime.now().minusMinutes(30);
+        String requete = "typeDocument = ?1 and anneeScolaire = ?2 "
+                + "and empreinteSha256 = ?3 and ("
+                + "statut in ('A_TRAITER','TRAITEMENT','A_MAPPER','INDEXATION','PRET') "
+                + "or (statut = 'UPLOAD' and modifieLe > ?4))";
+        if (idExclu == null) {
+            return DocumentResultatImport.<DocumentResultatImport>find(
+                    requete + " order by id",
+                    typeDocument, anneeScolaire, hash, seuilUpload)
+                    .firstResult();
+        }
+        return DocumentResultatImport.<DocumentResultatImport>find(
+                requete + " and id <> ?5 order by id",
+                typeDocument, anneeScolaire, hash, seuilUpload, idExclu)
+                .firstResult();
     }
 
     @Transactional
@@ -207,19 +238,20 @@ public class DocumentResultatImportStore {
     public boolean enregistrerEmpreinte(Long id, String hash) {
         DocumentResultatImport item = DocumentResultatImport.findById(id);
         if (item == null) return false;
-        DocumentResultatImport doublon = DocumentResultatImport.find(
-                        "typeDocument = ?1 and anneeScolaire = ?2 and empreinteSha256 = ?3 "
-                                + "and id <> ?4",
-                        item.typeDocument, item.anneeScolaire, hash, id)
-                .firstResult();
+        String empreinte = blank(hash) ? null : hash.trim().toLowerCase(Locale.ROOT);
+        DocumentResultatImport doublon = trouverDoublonEmpreinte(
+                item.typeDocument, item.anneeScolaire, empreinte, id);
         if (doublon != null) {
             item.statut = "DOUBLON";
-            item.erreur = "Ce fichier est déjà importé dans la même année et le même type de document.";
-            item.empreinteSha256 = hash;
+            item.erreur = "Ce fichier a déjà été déployé (import #"
+                    + doublon.id + " : " + safe(doublon.nomFichier)
+                    + " — " + safe(doublon.typeDocument)
+                    + " / " + safe(doublon.anneeScolaire) + ").";
+            item.empreinteSha256 = empreinte;
             item.modifieLe = LocalDateTime.now();
             return false;
         }
-        item.empreinteSha256 = hash;
+        item.empreinteSha256 = empreinte;
         item.modifieLe = LocalDateTime.now();
         return true;
     }
@@ -403,6 +435,7 @@ public class DocumentResultatImportStore {
     }
 
     private static boolean blank(String value) { return value == null || value.isBlank(); }
+    private static String safe(String value) { return value == null ? "" : value.trim(); }
 
     public record Ligne(int numeroLigne, Map<String, String> valeurs) {}
 }

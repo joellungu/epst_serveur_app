@@ -40,6 +40,7 @@ public class DocumentResultatImportResource {
         public String nomFichier;
         public String contentType;
         public String acteur;
+        public String sha256;
     }
 
     public static class MappageRequest {
@@ -66,15 +67,42 @@ public class DocumentResultatImportResource {
         if (!FORMATS.contains(extension)) {
             return badRequest("Format non pris en charge. Choisissez un fichier .xlsx ou .csv.");
         }
+        String empreinte = request.sha256 == null
+                ? "" : request.sha256.trim().toLowerCase(java.util.Locale.ROOT);
+        if (!empreinte.isEmpty() && !empreinte.matches("[0-9a-f]{64}")) {
+            return badRequest("Empreinte SHA-256 invalide.");
+        }
+        String typeDocument = request.typeDocument.trim();
+        String anneeScolaire = request.anneeScolaire.trim();
+        if (!empreinte.isEmpty()) {
+            DocumentResultatImport doublon = imports.trouverDoublonEmpreinte(
+                    typeDocument, anneeScolaire, empreinte);
+            if (doublon != null) {
+                Map<String, Object> corps = new LinkedHashMap<>();
+                corps.put("error", "Ce fichier a déjà été déployé (import #"
+                        + doublon.id + " : " + text(doublon.nomFichier)
+                        + " — " + text(doublon.typeDocument)
+                        + " / " + text(doublon.anneeScolaire) + ").");
+                Map<String, Object> info = new LinkedHashMap<>();
+                info.put("id", doublon.id);
+                info.put("nomFichier", doublon.nomFichier);
+                info.put("typeDocument", doublon.typeDocument);
+                info.put("anneeScolaire", doublon.anneeScolaire);
+                info.put("statut", doublon.statut);
+                corps.put("doublon", info);
+                return Response.status(Response.Status.CONFLICT).entity(corps).build();
+            }
+        }
         if (!storage.isConfigured()) {
             return Response.status(Response.Status.SERVICE_UNAVAILABLE)
                     .entity(Map.of("error", "Le stockage objet des imports n'est pas configuré."))
                     .build();
         }
         DocumentResultatImport item = imports.creer(
-                request.typeDocument.trim(), request.anneeScolaire.trim(),
+                typeDocument, anneeScolaire,
                 request.nomFichier.trim(), request.contentType,
-                blank(request.acteur) ? "Admin" : request.acteur.trim());
+                blank(request.acteur) ? "Admin" : request.acteur.trim(),
+                empreinte);
         try {
             BibliothequeStorageService.UploadTarget target =
                     storage.createDocumentImportUploadTarget(

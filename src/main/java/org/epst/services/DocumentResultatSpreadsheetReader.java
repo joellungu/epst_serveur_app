@@ -4,6 +4,8 @@ import com.opencsv.CSVParser;
 import com.opencsv.CSVParserBuilder;
 import com.opencsv.CSVReader;
 import com.opencsv.CSVReaderBuilder;
+import org.apache.poi.ss.usermodel.DataFormatter;
+import org.apache.poi.ss.usermodel.DateUtil;
 import org.apache.poi.openxml4j.opc.OPCPackage;
 import org.apache.poi.openxml4j.opc.PackageAccess;
 import org.apache.poi.xssf.eventusermodel.XSSFReader;
@@ -115,7 +117,7 @@ public class DocumentResultatSpreadsheetReader {
                     XMLReader parser = XMLHelper.newXMLReader();
                     parser.setContentHandler(new XSSFSheetXMLHandler(
                             styles, null, sharedStrings, handler,
-                            new org.apache.poi.ss.usermodel.DataFormatter(Locale.FRANCE), false));
+                            new IsoDateDataFormatter(Locale.FRANCE), false));
                     parser.parse(new InputSource(sheet));
                     if (!handler.aEntetes()) {
                         throw new IllegalArgumentException(
@@ -200,6 +202,37 @@ public class DocumentResultatSpreadsheetReader {
             if (localName != null && !localName.isEmpty()) return localName;
             int colon = qName == null ? -1 : qName.indexOf(':');
             return colon < 0 ? qName : qName.substring(colon + 1);
+        }
+    }
+
+    /**
+     * Les classeurs nationaux stockent les dates comme des nombres Excel avec
+     * un format court du type m/d/yy. On les normalise en ISO yyyy-MM-dd pour
+     * que la comparaison des dates de naissance soit fiable.
+     */
+    private static final class IsoDateDataFormatter extends DataFormatter {
+        private IsoDateDataFormatter(Locale locale) {
+            super(locale);
+        }
+
+        @Override
+        public String formatRawCellContents(double value, int formatIndex,
+                                            String formatString,
+                                            boolean use1904Windowing) {
+            if (formatString != null
+                    && DateUtil.isADateFormat(formatIndex, formatString)) {
+                try {
+                    java.time.LocalDateTime date =
+                            DateUtil.getLocalDateTime(value, use1904Windowing);
+                    if (date != null) {
+                        return date.toLocalDate().toString();
+                    }
+                } catch (RuntimeException ignored) {
+                    // Repli sur le formatage Excel standard ci-dessous.
+                }
+            }
+            return super.formatRawCellContents(
+                    value, formatIndex, formatString, use1904Windowing);
         }
     }
 
