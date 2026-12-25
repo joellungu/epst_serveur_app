@@ -391,23 +391,23 @@ public class PlainteControlleur {
         plainte1.date = plainte.date;
         plainte1.province = plainte.province;
         //
-        plainte1.nom = plainte.nom;
-        plainte1.postnom = plainte.postnom;
-        plainte1.prenom = plainte.prenom;
-        plainte1.sexe = plainte.sexe;
-        plainte1.etablissement = plainte.etablissement;
-        plainte1.profil = plainte.profil;
-        plainte1.province_education = plainte.province_education;
-        plainte1.latitude = plainte.latitude;
-        plainte1.longitude = plainte.longitude;
-        plainte1.demandeurType = plainte.demandeurType;
-        // fallback for old clients: champ absent = null, ne pas ecraser inutilement
-        if (plainte.demandeurType == null) plainte1.demandeurType = null;
-        plainte1.assistantNom = plainte.assistantNom;
-        plainte1.assistantPostnom = plainte.assistantPostnom;
-        plainte1.assistantPrenom = plainte.assistantPrenom;
-        plainte1.assistantTelephone = plainte.assistantTelephone;
-        plainte1.assistantAffinite = plainte.assistantAffinite;
+        // Ne pas ecraser les informations d'identite avec des valeurs absentes
+        // (clients anciens qui n'envoyent pas ces champs).
+        if (plainte.nom != null) plainte1.nom = plainte.nom;
+        if (plainte.postnom != null) plainte1.postnom = plainte.postnom;
+        if (plainte.prenom != null) plainte1.prenom = plainte.prenom;
+        if (plainte.sexe != null) plainte1.sexe = plainte.sexe;
+        if (plainte.etablissement != null) plainte1.etablissement = plainte.etablissement;
+        if (plainte.profil != null) plainte1.profil = plainte.profil;
+        if (plainte.province_education != null) plainte1.province_education = plainte.province_education;
+        if (plainte.latitude != 0 || plainte1.latitude == 0) plainte1.latitude = plainte.latitude;
+        if (plainte.longitude != 0 || plainte1.longitude == 0) plainte1.longitude = plainte.longitude;
+        if (plainte.demandeurType != null) plainte1.demandeurType = plainte.demandeurType;
+        if (plainte.assistantNom != null) plainte1.assistantNom = plainte.assistantNom;
+        if (plainte.assistantPostnom != null) plainte1.assistantPostnom = plainte.assistantPostnom;
+        if (plainte.assistantPrenom != null) plainte1.assistantPrenom = plainte.assistantPrenom;
+        if (plainte.assistantTelephone != null) plainte1.assistantTelephone = plainte.assistantTelephone;
+        if (plainte.assistantAffinite != null) plainte1.assistantAffinite = plainte.assistantAffinite;
         //
         if (statutAvant != plainte1.id_statut) {
             // Kept for compatibility when the old PUT endpoint is used.
