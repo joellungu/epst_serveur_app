@@ -378,9 +378,10 @@ public class DocumentScolaireController {
         return Document.list("matricule", matricule);
     }
 
-    @Path("{id}")
+    // Chiffres seulement, et pas de @Consumes sur un GET : sinon cette route
+    // l'emporte sur "types" et "tarifs", qui répondent alors 404.
+    @Path("{id: [0-9]+}")
     @GET
-    @Consumes(MediaType.APPLICATION_JSON)
     @Produces(MediaType.APPLICATION_JSON)
     @Transactional
     public Document getOne(@PathParam("id") Long id) {
